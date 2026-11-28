@@ -1,3 +1,25 @@
 <resources>
     <string name="app_name">Zubli</string>
+
+    <!-- Radiografía de Pagos / Resumen -->
+    <string name="titulo_radiografia_pagos">🔍 Radiografía de Abonos Recibidos</string>
+    <string name="sin_abonos_periodo">Sin abonos registrados en este período</string>
+    <string name="sin_abonos_periodo_desc">Al recibir abonos de tus clientes, aquí verás la separación de fondos automatizada basada en tus cotizaciones y pedidos. Toca ⚙️ arriba para ajustar los costos base estimados.</string>
+
+    <string name="sobre_material_base">Material base</string>
+    <string name="sobre_pasajes_transporte">Pasajes &amp; Transporte</string>
+    <string name="sobre_costos_adicionales">Costos Adicionales de Producción</string>
+    <string name="sobre_ganancia_neta">Ganancia Neta Libre</string>
+
+    <string name="etiqueta_sin_detalle">Sin detalle</string>
+    <string name="etiqueta_estimado">Estimado</string>
+
+    <!-- Modal de Configuración de Costos Base Estimados -->
+    <string name="titulo_dialogo_costos_base">⚙️ Configurar Costos Base Estimados</string>
+    <string name="desc_dialogo_costos_base">Ajusta el porcentaje de costo real estimado para cobros que no provengan de un pedido con plantilla:</string>
+    <string name="label_pct_material">% Costo Material Base (ej. 32.5%)</string>
+    <string name="label_pct_pasaje">% Costo Pasaje / Logística (ej. 8.3%)</string>
+    <string name="label_pct_insumos">% Tintas, Papel &amp; Insumos (ej. 15.0%)</string>
+    <string name="label_pct_ganancia">% Ganancia Neta Libre (ej. 44.2%)</string>
+    <string name="btn_guardar_costos">Guardar Costos</string>
 </resources>

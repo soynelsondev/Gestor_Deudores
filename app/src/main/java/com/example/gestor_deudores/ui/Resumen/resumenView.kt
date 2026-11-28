@@ -1,5 +1,7 @@
 package com.example.gestor_deudores.ui.Resumen
 
+import androidx.compose.ui.res.stringResource
+import com.example.gestor_deudores.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1272,7 +1274,7 @@ fun SeccionRadiografiaPagos(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "🔍 Radiografía de Abonos Recibidos",
+                text = stringResource(R.string.titulo_radiografia_pagos),
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleMedium
             )
@@ -1300,12 +1302,12 @@ fun SeccionRadiografiaPagos(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Sin abonos registrados en este período",
+                        text = stringResource(R.string.sin_abonos_periodo),
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
                     )
                     Text(
-                        text = "Al recibir abonos de tus clientes, aquí verás la separación de fondos automatizada basada en tus cotizaciones y pedidos. Toca ⚙️ arriba para ajustar los costos base.",
+                        text = stringResource(R.string.sin_abonos_periodo_desc),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2779,38 +2781,38 @@ fun DialogoAjustarCostosBase(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("⚙️ Configurar Costos Base Real", fontWeight = FontWeight.Bold) },
+        title = { Text(stringResource(R.string.titulo_dialogo_costos_base), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Ajusta el porcentaje de costo real de tus productos (ej. camisa $3.90, pasaje, insumos y ganancia):",
+                    text = stringResource(R.string.desc_dialogo_costos_base),
                     fontSize = 12.sp
                 )
                 OutlinedTextField(
                     value = pctTextilStr,
                     onValueChange = { pctTextilStr = it },
-                    label = { Text("% Costo Camisa / Textil (ej: 32.5% = $3.90 en $12)") },
+                    label = { Text(stringResource(R.string.label_pct_material)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = pctPasajeStr,
                     onValueChange = { pctPasajeStr = it },
-                    label = { Text("% Costo Pasaje / Logística (ej: 8.3% = $1.00 en $12)") },
+                    label = { Text(stringResource(R.string.label_pct_pasaje)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = pctInsumosStr,
                     onValueChange = { pctInsumosStr = it },
-                    label = { Text("% Tintas, Papel & Insumos (ej: 15.0%)") },
+                    label = { Text(stringResource(R.string.label_pct_insumos)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = pctGananciaStr,
                     onValueChange = { pctGananciaStr = it },
-                    label = { Text("% Ganancia Neta Libre (ej: 44.2% = $5.30 en $12)") },
+                    label = { Text(stringResource(R.string.label_pct_ganancia)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -2826,7 +2828,7 @@ fun DialogoAjustarCostosBase(
                     onGuardarConfig(pTextil, pPasaje, pInsumos, pGanancia)
                 }
             ) {
-                Text("Guardar Costos")
+                Text(stringResource(R.string.btn_guardar_costos))
             }
         },
         dismissButton = {
