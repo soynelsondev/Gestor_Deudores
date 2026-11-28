@@ -82,7 +82,8 @@ class MainActivity : ComponentActivity() {
                         baseDeDatos.perfilNegocioDao(),
                         baseDeDatos.distribucionAbonoDao(),
                         baseDeDatos.gastoDao(),
-                        baseDeDatos.movimientoCuentaDao()
+                        baseDeDatos.movimientoCuentaDao(),
+                        baseDeDatos.pedidoCostoLineaDao()
                     ) as T
                 }
                 throw IllegalArgumentException("Clase ViewModel desconocida")

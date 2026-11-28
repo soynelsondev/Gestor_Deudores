@@ -131,6 +131,8 @@ data class ResumenUiState(
         } else null
 }
 
+const val USAR_LINEAS_EN_RADIOGRAFIA = true
+
 private data class DatosDbCombinados(
     val deudas: List<Deuda>,
     val deudores: List<Deudor>,
@@ -142,6 +144,7 @@ private data class DatosDbCombinados(
     val retiros: List<Retiro>,
     val categorias: List<CategoriaGasto>,
     val movimientos: List<MovimientoCuenta>,
+    val lineasCosto: List<com.example.gestor_deudores.data.database.PedidoCostoLinea> = emptyList(),
     val perfil: com.example.gestor_deudores.data.database.PerfilNegocio?
 )
 
@@ -162,7 +165,8 @@ class ResumenViewModel(
     private val perfilDao: com.example.gestor_deudores.data.database.PerfilNegocioDao,
     private val distribucionAbonoDao: DistribucionAbonoDao,
     private val gastoDao: GastoDao,
-    private val movimientoCuentaDao: MovimientoCuentaDao
+    private val movimientoCuentaDao: MovimientoCuentaDao,
+    private val pedidoCostoLineaDao: com.example.gestor_deudores.data.database.PedidoCostoLineaDao? = null
 ) : ViewModel() {
 
     // --- ACCIONES DE COMPRAS, GASTOS DEL TALLER Y RETIROS (FASE 2) ---
@@ -489,6 +493,13 @@ class ResumenViewModel(
         }
     }
 
+    private val lineasCostoFlow: StateFlow<List<com.example.gestor_deudores.data.database.PedidoCostoLinea>> =
+        pedidoCostoLineaDao?.obtenerTodas()?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        ) ?: MutableStateFlow(emptyList())
+
     // Combined Flow 1: Base de datos
     private val datosDbFlow = combine(
         deudaDao.obtenerTodasLasDeudas(),
@@ -500,7 +511,8 @@ class ResumenViewModel(
         gastoDao.obtenerTodosLosGastos(),
         gastoDao.obtenerTodosLosRetiros(),
         gastoDao.obtenerCategoriasActivas(),
-        movimientoCuentaDao.obtenerTodosLosMovimientos()
+        movimientoCuentaDao.obtenerTodosLosMovimientos(),
+        lineasCostoFlow
     ) { flows ->
         @Suppress("UNCHECKED_CAST")
         DatosDbCombinados(
@@ -514,6 +526,7 @@ class ResumenViewModel(
             retiros = flows[7] as List<Retiro>,
             categorias = flows[8] as List<CategoriaGasto>,
             movimientos = flows[9] as List<MovimientoCuenta>,
+            lineasCosto = flows[10] as List<com.example.gestor_deudores.data.database.PedidoCostoLinea>,
             perfil = null
         )
     }
@@ -727,36 +740,15 @@ class ResumenViewModel(
         // 6. Radiografía de Abonos Recibidos (Opción 0: CONSOLIDADO TOTAL DE TODOS LOS CLIENTES)
         val listaAbonosDesglose = mutableListOf<DesglosePagoIndividual>()
 
-        // Opción 0: Consolidado de todos los abonos del período
-        if (ingresosCobradosUsd > 0) {
-            
-            // Creamos los sub-ítems para el consolidado estimando sobre el total de insumos
-            val subItemsConsolidado = mutableListOf<DesglosePagoItem>()
-            if (fondoTintasPapel > 0) {
-                subItemsConsolidado.add(DesglosePagoItem("Papel, Tintas y Empaque", (fondoTintasPapel * 0.40).redondear2(), 40f))
-                subItemsConsolidado.add(DesglosePagoItem("Impresión (DTF)", (fondoTintasPapel * 0.30).redondear2(), 30f))
-                subItemsConsolidado.add(DesglosePagoItem("Diseño & Extras", (fondoTintasPapel * 0.15).redondear2(), 15f))
-                subItemsConsolidado.add(DesglosePagoItem("Operatividad (Luz)", (fondoTintasPapel * 0.15).redondear2(), 15f))
-            }
-
-            listaAbonosDesglose.add(
-                DesglosePagoIndividual(
-                    idDeuda = -1,
-                    clienteNombre = "📊 TODOS LOS CLIENTES (${abonosEnPeriodo.size} pagos)",
-                    montoTotalAbonoUsd = ingresosCobradosUsd,
-                    fechaStr = "Consolidado Período",
-                    desgloseItems = listOf(
-                        DesglosePagoItem("Material Base (Sublimación/Rígidos)", asignadoMaterialUsd, (asignadoMaterialUsd / ingresosCobradosUsd * 100).toFloat()),
-                        DesglosePagoItem("Pasajes & Transporte", asignadoTransporteUsd, (asignadoTransporteUsd / ingresosCobradosUsd * 100).toFloat()),
-                        DesglosePagoItem("Costos Adicionales de Producción", asignadoInsumosUsd, (asignadoInsumosUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidado),
-                        DesglosePagoItem("Ganancia Neta Libre", gananciaLibreUsd, (gananciaLibreUsd / ingresosCobradosUsd * 100).toFloat())
-                    )
-                )
-            )
-        }
+        val subItemsAcumuladosMat = mutableListOf<com.example.gestor_deudores.data.utils.SubItemRadiografia>()
+        val subItemsAcumuladosTrans = mutableListOf<com.example.gestor_deudores.data.utils.SubItemRadiografia>()
+        val subItemsAcumuladosIns = mutableListOf<com.example.gestor_deudores.data.utils.SubItemRadiografia>()
 
         // Siguientes Opciones: Abonos individuales por cliente
-        val abonosOrdenados = abonosEnPeriodo.sortedByDescending { obtenerFechaMillisValida(it) }.take(15)
+        val abonosOrdenados = abonosEnPeriodo.sortedByDescending { obtenerFechaMillisValida(it) }
+        val abonosParaLista = abonosOrdenados.take(15)
+        val listaAbonosIndividualesTmp = mutableListOf<DesglosePagoIndividual>()
+
         for (abono in abonosOrdenados) {
             val cliente = deudores.find { it.id == abono.idDeudor }
             val clienteNombre = if (cliente != null) "${cliente.nombre} ${cliente.apellido}" else "Cliente"
@@ -770,23 +762,12 @@ class ResumenViewModel(
             val pInsumo: Double
             val pGanancia: Double
             var nombreInsumoReal = "Insumo Base / Textil"
-            val subItemsExtras = mutableListOf<DesglosePagoItem>()
 
             if (pedidoFotografia != null && (pedidoFotografia.costoPiezaBaseUsd > 0 || pedidoFotografia.costoInsumosUsd > 0)) {
                 val proporcion = if (pedidoFotografia.totalUsd > 0) montoAbono / pedidoFotografia.totalUsd else 1.0
-                
                 pTextil = (pedidoFotografia.costoPiezaBaseUsd * proporcion).redondear2()
                 pPasaje = (pedidoFotografia.costoPasajeUsd * proporcion).redondear2()
                 pInsumo = (pedidoFotografia.costoInsumosUsd * proporcion).redondear2()
-                
-                // Llenamos los subItems con una estimación lógica en base al insumo real fotografiado
-                if (pInsumo > 0) {
-                    subItemsExtras.add(DesglosePagoItem("Papel, Tintas y Empaque", (pInsumo * 0.40).redondear2(), 40f))
-                    subItemsExtras.add(DesglosePagoItem("Impresión (DTF)", (pInsumo * 0.30).redondear2(), 30f))
-                    subItemsExtras.add(DesglosePagoItem("Diseño & Extras", (pInsumo * 0.15).redondear2(), 15f))
-                    subItemsExtras.add(DesglosePagoItem("Operatividad (Luz)", (pInsumo * 0.15).redondear2(), 15f))
-                }
-
                 pGanancia = (montoAbono - (pTextil + pPasaje + pInsumo)).coerceAtLeast(0.0).redondear2()
                 nombreInsumoReal = "Pieza Base: ${pedidoFotografia.nombrePiezaBase}"
             } else {
@@ -796,21 +777,133 @@ class ResumenViewModel(
                 pGanancia = (montoAbono - (pTextil + pPasaje + pInsumo)).coerceAtLeast(0.0).redondear2()
             }
 
+            val lineasDelPedido = if (pedidoFotografia != null) {
+                dbData.lineasCosto.filter { it.pedidoId == pedidoFotografia.id }
+            } else emptyList()
+
+            val subItemsMat = com.example.gestor_deudores.data.utils.abrirSobre("MATERIAL", pTextil, lineasDelPedido)
+            val subItemsTrans = com.example.gestor_deudores.data.utils.abrirSobre("TRANSPORTE", pPasaje, lineasDelPedido)
+            val subItemsIns = com.example.gestor_deudores.data.utils.abrirSobre("INSUMOS", pInsumo, lineasDelPedido)
+
+            subItemsAcumuladosMat.addAll(subItemsMat)
+            subItemsAcumuladosTrans.addAll(subItemsTrans)
+            subItemsAcumuladosIns.addAll(subItemsIns)
+
+            if (abono in abonosParaLista) {
+                val subItemsMatUi = if (USAR_LINEAS_EN_RADIOGRAFIA) {
+                    subItemsMat.map {
+                        DesglosePagoItem(
+                            concepto = it.nombre + if (it.sinDetalle) " (Sin detalle)" else "",
+                            montoUsd = it.montoUsd,
+                            porcentaje = if (pTextil > 0) (it.montoUsd / pTextil * 100).toFloat() else 0f
+                        )
+                    }
+                } else emptyList()
+
+                val subItemsTransUi = if (USAR_LINEAS_EN_RADIOGRAFIA) {
+                    subItemsTrans.map {
+                        DesglosePagoItem(
+                            concepto = it.nombre + if (it.sinDetalle) " (Sin detalle)" else "",
+                            montoUsd = it.montoUsd,
+                            porcentaje = if (pPasaje > 0) (it.montoUsd / pPasaje * 100).toFloat() else 0f
+                        )
+                    }
+                } else emptyList()
+
+                val subItemsInsUi = if (USAR_LINEAS_EN_RADIOGRAFIA) {
+                    subItemsIns.map {
+                        DesglosePagoItem(
+                            concepto = it.nombre + if (it.sinDetalle) " (Sin detalle)" else "",
+                            montoUsd = it.montoUsd,
+                            porcentaje = if (pInsumo > 0) (it.montoUsd / pInsumo * 100).toFloat() else 0f
+                        )
+                    }
+                } else {
+                    if (pInsumo > 0) {
+                        listOf(
+                            DesglosePagoItem("Papel, Tintas y Empaque", (pInsumo * 0.40).redondear2(), 40f),
+                            DesglosePagoItem("Impresión (DTF)", (pInsumo * 0.30).redondear2(), 30f),
+                            DesglosePagoItem("Diseño & Extras", (pInsumo * 0.15).redondear2(), 15f),
+                            DesglosePagoItem("Operatividad (Luz)", (pInsumo * 0.15).redondear2(), 15f)
+                        )
+                    } else emptyList()
+                }
+
+                listaAbonosIndividualesTmp.add(
+                    DesglosePagoIndividual(
+                        idDeuda = abono.id,
+                        clienteNombre = clienteNombre,
+                        montoTotalAbonoUsd = montoAbono,
+                        fechaStr = abono.fecha,
+                        desgloseItems = listOf(
+                            DesglosePagoItem(nombreInsumoReal, pTextil, (pTextil / montoAbono * 100).toFloat(), subItemsMatUi),
+                            DesglosePagoItem("Pasajes & Transporte", pPasaje, (pPasaje / montoAbono * 100).toFloat(), subItemsTransUi),
+                            DesglosePagoItem("Costos Adicionales de Producción", pInsumo, (pInsumo / montoAbono * 100).toFloat(), subItemsInsUi),
+                            DesglosePagoItem("Ganancia Neta Libre", pGanancia, (pGanancia / montoAbono * 100).toFloat())
+                        )
+                    )
+                )
+            }
+        }
+
+        // Opción 0: Consolidado de todos los abonos del período
+        if (ingresosCobradosUsd > 0) {
+            val subItemsConsolidadoMat = if (USAR_LINEAS_EN_RADIOGRAFIA) {
+                com.example.gestor_deudores.data.utils.consolidarSubItems("MATERIAL", asignadoMaterialUsd, subItemsAcumuladosMat).map {
+                    DesglosePagoItem(
+                        concepto = it.nombre + if (it.sinDetalle) " (Sin detalle)" else "",
+                        montoUsd = it.montoUsd,
+                        porcentaje = if (asignadoMaterialUsd > 0) (it.montoUsd / asignadoMaterialUsd * 100).toFloat() else 0f
+                    )
+                }
+            } else emptyList()
+
+            val subItemsConsolidadoTrans = if (USAR_LINEAS_EN_RADIOGRAFIA) {
+                com.example.gestor_deudores.data.utils.consolidarSubItems("TRANSPORTE", asignadoTransporteUsd, subItemsAcumuladosTrans).map {
+                    DesglosePagoItem(
+                        concepto = it.nombre + if (it.sinDetalle) " (Sin detalle)" else "",
+                        montoUsd = it.montoUsd,
+                        porcentaje = if (asignadoTransporteUsd > 0) (it.montoUsd / asignadoTransporteUsd * 100).toFloat() else 0f
+                    )
+                }
+            } else emptyList()
+
+            val subItemsConsolidadoIns = if (USAR_LINEAS_EN_RADIOGRAFIA) {
+                com.example.gestor_deudores.data.utils.consolidarSubItems("INSUMOS", asignadoInsumosUsd, subItemsAcumuladosIns).map {
+                    DesglosePagoItem(
+                        concepto = it.nombre + if (it.sinDetalle) " (Sin detalle)" else "",
+                        montoUsd = it.montoUsd,
+                        porcentaje = if (asignadoInsumosUsd > 0) (it.montoUsd / asignadoInsumosUsd * 100).toFloat() else 0f
+                    )
+                }
+            } else {
+                if (asignadoInsumosUsd > 0) {
+                    listOf(
+                        DesglosePagoItem("Papel, Tintas y Empaque", (asignadoInsumosUsd * 0.40).redondear2(), 40f),
+                        DesglosePagoItem("Impresión (DTF)", (asignadoInsumosUsd * 0.30).redondear2(), 30f),
+                        DesglosePagoItem("Diseño & Extras", (asignadoInsumosUsd * 0.15).redondear2(), 15f),
+                        DesglosePagoItem("Operatividad (Luz)", (asignadoInsumosUsd * 0.15).redondear2(), 15f)
+                    )
+                } else emptyList()
+            }
+
             listaAbonosDesglose.add(
                 DesglosePagoIndividual(
-                    idDeuda = abono.id,
-                    clienteNombre = clienteNombre,
-                    montoTotalAbonoUsd = montoAbono,
-                    fechaStr = abono.fecha,
+                    idDeuda = -1,
+                    clienteNombre = "📊 TODOS LOS CLIENTES (${abonosEnPeriodo.size} pagos)",
+                    montoTotalAbonoUsd = ingresosCobradosUsd,
+                    fechaStr = "Consolidado Período",
                     desgloseItems = listOf(
-                        DesglosePagoItem(nombreInsumoReal, pTextil, (pTextil / montoAbono * 100).toFloat()),
-                        DesglosePagoItem("Pasajes & Transporte", pPasaje, (pPasaje / montoAbono * 100).toFloat()),
-                        DesglosePagoItem("Costos Adicionales de Producción", pInsumo, (pInsumo / montoAbono * 100).toFloat(), subItemsExtras),
-                        DesglosePagoItem("Ganancia Neta Libre", pGanancia, (pGanancia / montoAbono * 100).toFloat())
+                        DesglosePagoItem("Material Base (Sublimación/Rígidos)", asignadoMaterialUsd, (asignadoMaterialUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidadoMat),
+                        DesglosePagoItem("Pasajes & Transporte", asignadoTransporteUsd, (asignadoTransporteUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidadoTrans),
+                        DesglosePagoItem("Costos Adicionales de Producción", asignadoInsumosUsd, (asignadoInsumosUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidadoIns),
+                        DesglosePagoItem("Ganancia Neta Libre", gananciaLibreUsd, (gananciaLibreUsd / ingresosCobradosUsd * 100).toFloat())
                     )
                 )
             )
         }
+
+        listaAbonosDesglose.addAll(listaAbonosIndividualesTmp)
 
         // 7. Estadísticas de Estado de Pedidos
         val pedidosEnPeriodo = pedidos.filter { it.fechaCreacionMillis in inicioMillis..finMillis }
