@@ -60,7 +60,8 @@ class PedidoViewModel(
     private val deudorDao: DeudorDao,
     private val deudaDao: DeudaDao,
     private val plantillaDao: PlantillaDao,
-    private val distribucionAbonoDao: DistribucionAbonoDao
+    private val distribucionAbonoDao: DistribucionAbonoDao,
+    private val pedidoCostoLineaDao: com.example.gestor_deudores.data.database.PedidoCostoLineaDao? = null
 ) : ViewModel() {
 
     private val _textoBusqueda = MutableStateFlow("")
@@ -414,9 +415,11 @@ class PedidoViewModel(
                 pedido = nuevoPedido,
                 deudaDao = deudaDao,
                 distribucionAbonoDao = distribucionAbonoDao,
+                pedidoCostoLineaDao = pedidoCostoLineaDao,
                 abonoInicial = abonoInicialUsd,
                 numCuotas = numCuotas,
-                frecuencia = frecuencia
+                frecuencia = frecuencia,
+                listaArticulos = listaArticulos
             )
 
             // PROCESAMIENTO Y COMPRESIÓN DE FOTOS DE DISEÑO (SECCIÓN 6.2)

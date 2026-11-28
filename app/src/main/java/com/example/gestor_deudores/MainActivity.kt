@@ -59,7 +59,8 @@ class MainActivity : ComponentActivity() {
                         baseDeDatos.deudorDao(),
                         baseDeDatos.deudaDao(),
                         baseDeDatos.plantillaDao(),
-                        baseDeDatos.distribucionAbonoDao()
+                        baseDeDatos.distribucionAbonoDao(),
+                        baseDeDatos.pedidoCostoLineaDao()
                     ) as T
                 }
                 if (modelClass.isAssignableFrom(CotizadorViewModel::class.java)) {

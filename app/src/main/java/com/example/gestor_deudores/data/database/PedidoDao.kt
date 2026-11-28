@@ -6,10 +6,13 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.example.gestor_deudores.data.utils.redondear2
+import com.example.gestor_deudores.ui.pedidos.ArticuloPedido
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @Dao
 abstract class PedidoDao {
@@ -59,15 +62,17 @@ abstract class PedidoDao {
     @Query("UPDATE pedidos SET estadoDiseno = :nuevoEstado WHERE id = :pedidoId")
     abstract suspend fun actualizarEstadoDiseno(pedidoId: Int, nuevoEstado: String)
 
-    // Guardado Atómico: Pedido + Deuda + Abono Inicial + DistribucionAbono (Sección 5)
+    // Guardado Atómico: Pedido + Deuda + Abono Inicial + DistribucionAbono + PedidoCostoLineas (Sección 5 y 6)
     @Transaction
     open suspend fun guardarPedidoCompleto(
         pedido: Pedido,
         deudaDao: DeudaDao,
         distribucionAbonoDao: DistribucionAbonoDao,
+        pedidoCostoLineaDao: PedidoCostoLineaDao? = null,
         abonoInicial: Double,
         numCuotas: Int,
-        frecuencia: String
+        frecuencia: String,
+        listaArticulos: List<ArticuloPedido> = emptyList()
     ): Long {
         val pedidoId = agregarPedido(pedido)
         val formatoFecha = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
@@ -149,6 +154,110 @@ abstract class PedidoDao {
                 fechaMillis = pedido.fechaCreacionMillis
             )
             distribucionAbonoDao.agregarDistribucion(distribucion)
+        }
+
+        // 3. Guardado Atómico de Líneas en pedido_costo_lineas con Compuerta de Tolerancia 0.006 por artículo
+        if (pedidoCostoLineaDao != null) {
+            val sobres = listOf("MATERIAL", "TRANSPORTE", "INSUMOS")
+
+            for (sobre in sobres) {
+                val totalUsdSobre = when (sobre) {
+                    "MATERIAL" -> pedido.costoPiezaBaseUsd
+                    "TRANSPORTE" -> pedido.costoPasajeUsd
+                    else -> pedido.costoInsumosUsd
+                }
+                val totalCentavosSobre = Math.round(totalUsdSobre * 100.0)
+
+                if (totalCentavosSobre > 0L) {
+                    data class CandidatoLinea(
+                        val idxArticulo: Int,
+                        val nombre: String,
+                        val costoTotalSinRedondearUsd: Double,
+                        val tipoDetalle: String
+                    )
+
+                    val candidatosSobre = mutableListOf<CandidatoLinea>()
+
+                    if (listaArticulos.isNotEmpty()) {
+                        listaArticulos.forEachIndexed { idxArt, art ->
+                            val cantArt = art.obtenerCantidadTotal().coerceAtLeast(1)
+                            val targetUnit = when (sobre) {
+                                "MATERIAL" -> art.costoPiezaBaseUnitario
+                                "TRANSPORTE" -> art.costoPasajeUnitario
+                                else -> art.costoInsumosUnitario
+                            }
+
+                            val lineasArtSobre = art.lineasCostoUnitarias.filter { it.sobre == sobre }
+                            val sumaUnitarias = lineasArtSobre.sumOf { it.costoUnitarioSinRedondearUsd }
+
+                            val pasoCompuerta = lineasArtSobre.isNotEmpty() &&
+                                    abs(sumaUnitarias.redondear2() - targetUnit) <= 0.006
+
+                            if (pasoCompuerta) {
+                                lineasArtSobre.forEach { l ->
+                                    candidatosSobre.add(
+                                        CandidatoLinea(
+                                            idxArticulo = idxArt,
+                                            nombre = l.nombre,
+                                            costoTotalSinRedondearUsd = l.costoUnitarioSinRedondearUsd * cantArt,
+                                            tipoDetalle = "EXACTO"
+                                        )
+                                    )
+                                }
+                            } else {
+                                if (targetUnit > 0.0) {
+                                    android.util.Log.w(
+                                        "PedidoDao",
+                                        "Artículo #$idxArt ($sobre) no pasó compuerta: sumaUnit=$sumaUnitarias vs target=$targetUnit. Se usará 'Sin detalle'."
+                                    )
+                                    candidatosSobre.add(
+                                        CandidatoLinea(
+                                            idxArticulo = idxArt,
+                                            nombre = "Sin detalle",
+                                            costoTotalSinRedondearUsd = targetUnit * cantArt,
+                                            tipoDetalle = "SIN_DETALLE"
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val pesos = candidatosSobre.map { Math.round(it.costoTotalSinRedondearUsd * 100.0).coerceAtLeast(0L) }
+                    if (candidatosSobre.isEmpty() || pesos.sum() == 0L) {
+                        val lineaFallback = PedidoCostoLinea(
+                            pedidoId = pedidoId.toInt(),
+                            indiceArticulo = 0,
+                            sobre = sobre,
+                            nombre = "Sin detalle",
+                            costoCentavos = totalCentavosSobre,
+                            tipoDetalle = "SIN_DETALLE"
+                        )
+                        pedidoCostoLineaDao.agregarLinea(lineaFallback)
+                    } else {
+                        val centavosRepartidos = com.example.gestor_deudores.data.utils.repartirProporcional(totalCentavosSobre, pesos)
+                        val lineasGuardar = mutableListOf<PedidoCostoLinea>()
+                        candidatosSobre.forEachIndexed { i, cand ->
+                            val cCentavos = centavosRepartidos[i]
+                            if (cCentavos > 0L) {
+                                lineasGuardar.add(
+                                    PedidoCostoLinea(
+                                        pedidoId = pedidoId.toInt(),
+                                        indiceArticulo = cand.idxArticulo,
+                                        sobre = sobre,
+                                        nombre = cand.nombre,
+                                        costoCentavos = cCentavos,
+                                        tipoDetalle = cand.tipoDetalle
+                                    )
+                                )
+                            }
+                        }
+                        if (lineasGuardar.isNotEmpty()) {
+                            pedidoCostoLineaDao.agregarLineas(lineasGuardar)
+                        }
+                    }
+                }
+            }
         }
 
         return pedidoId
