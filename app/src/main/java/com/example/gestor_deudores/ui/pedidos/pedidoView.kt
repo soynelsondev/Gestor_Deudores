@@ -1604,7 +1604,8 @@ data class ArticuloPedido(
     var costoPiezaBaseUnitario: Double = 0.0,
     var nombrePiezaBase: String = "Insumo Base",
     var costoPasajeUnitario: Double = 0.0,
-    var costoInsumosUnitario: Double = 0.0
+    var costoInsumosUnitario: Double = 0.0,
+    var lineasCostoUnitarias: List<com.example.gestor_deudores.data.utils.LineaCostoUnitaria> = emptyList()
 ) {
     fun obtenerCantidadTotal(): Int {
         return if (usarVariantes && variantes.isNotEmpty()) {
@@ -2639,7 +2640,8 @@ fun DialogoCrearPedido(
                                                         costoPiezaBaseUnitario = 0.0,
                                                         costoPasajeUnitario = 0.0,
                                                         costoInsumosUnitario = 0.0,
-                                                        nombrePiezaBase = "Insumo Base"
+                                                        nombrePiezaBase = "Insumo Base",
+                                                        lineasCostoUnitarias = emptyList()
                                                     )
                                                 },
                                                 placeholder = { Text("Ej. Taza Mágica, Franela DTF, Cuadro") },
@@ -2678,6 +2680,11 @@ fun DialogoCrearPedido(
                                                                         tasaBcv = tasaBcvGlobal,
                                                                         cantidadPedido = cantTotalActual
                                                                     )
+                                                                    val lineasDesglosadas = com.example.gestor_deudores.data.utils.desglosarLineasPlantilla(
+                                                                        plantilla = plantilla,
+                                                                        tasaBcv = tasaBcvGlobal,
+                                                                        cantidadPedido = cantTotalActual
+                                                                    )
                                                                     val atributosConOpciones = viewModel.obtenerAtributosConOpciones(plantilla.id)
 
                                                                     val atrReparte = atributosConOpciones.find { it.atributo.tipo == "REPARTE_CANTIDAD" }
@@ -2704,7 +2711,8 @@ fun DialogoCrearPedido(
                                                                         costoPiezaBaseUnitario = costosDesglosados.costoPiezaBaseUsd,
                                                                         nombrePiezaBase = plantilla.nombrePlantilla,
                                                                         costoPasajeUnitario = costosDesglosados.costoPasajeUsd,
-                                                                        costoInsumosUnitario = costosDesglosados.costoInsumosUsd
+                                                                        costoInsumosUnitario = costosDesglosados.costoInsumosUsd,
+                                                                        lineasCostoUnitarias = lineasDesglosadas
                                                                     )
                                                                     expandidoProductos = false
                                                                 }
@@ -2749,12 +2757,19 @@ fun DialogoCrearPedido(
                                                                     cantidadPedido = totalPiezasPlantilla
                                                                 )
 
+                                                                val lineasDesglosadas = com.example.gestor_deudores.data.utils.desglosarLineasPlantilla(
+                                                                    plantilla = plantillaAplica,
+                                                                    tasaBcv = tasaBcvGlobal,
+                                                                    cantidadPedido = totalPiezasPlantilla
+                                                                )
+
                                                                 listaArticulos[index] = artAux.copy(
                                                                     precioUnitarioTexto = if (!articulo.precioManualEditado) String.format(java.util.Locale.US, "%.2f", costos.precioSugeridoUsd) else articulo.precioUnitarioTexto,
                                                                     costoPiezaBaseUnitario = costos.costoPiezaBaseUsd,
                                                                     nombrePiezaBase = plantillaAplica.nombrePlantilla,
                                                                     costoPasajeUnitario = costos.costoPasajeUsd,
-                                                                    costoInsumosUnitario = costos.costoInsumosUsd
+                                                                    costoInsumosUnitario = costos.costoInsumosUsd,
+                                                                    lineasCostoUnitarias = lineasDesglosadas
                                                                 )
 
                                                                 listAux.forEachIndexed { i, a ->
@@ -2763,7 +2778,8 @@ fun DialogoCrearPedido(
                                                                             precioUnitarioTexto = String.format(java.util.Locale.US, "%.2f", costos.precioSugeridoUsd),
                                                                             costoPiezaBaseUnitario = costos.costoPiezaBaseUsd,
                                                                             costoPasajeUnitario = costos.costoPasajeUsd,
-                                                                            costoInsumosUnitario = costos.costoInsumosUsd
+                                                                            costoInsumosUnitario = costos.costoInsumosUsd,
+                                                                            lineasCostoUnitarias = lineasDesglosadas
                                                                         )
                                                                     }
                                                                 }
@@ -2955,12 +2971,19 @@ fun DialogoCrearPedido(
                                                                                         cantidadPedido = totalPiezasPlantilla
                                                                                     )
 
+                                                                                    val lineasDesglosadas = com.example.gestor_deudores.data.utils.desglosarLineasPlantilla(
+                                                                                        plantilla = plantillaAplica,
+                                                                                        tasaBcv = tasaBcvGlobal,
+                                                                                        cantidadPedido = totalPiezasPlantilla
+                                                                                    )
+
                                                                                     listaArticulos[index] = artAux.copy(
                                                                                         precioUnitarioTexto = if (!artAux.precioManualEditado) String.format(java.util.Locale.US, "%.2f", costos.precioSugeridoUsd) else artAux.precioUnitarioTexto,
                                                                                         costoPiezaBaseUnitario = costos.costoPiezaBaseUsd,
                                                                                         nombrePiezaBase = plantillaAplica.nombrePlantilla,
                                                                                         costoPasajeUnitario = costos.costoPasajeUsd,
-                                                                                        costoInsumosUnitario = costos.costoInsumosUsd
+                                                                                        costoInsumosUnitario = costos.costoInsumosUsd,
+                                                                                        lineasCostoUnitarias = lineasDesglosadas
                                                                                     )
 
                                                                                     listAuxArts.forEachIndexed { i, a ->
@@ -2969,7 +2992,8 @@ fun DialogoCrearPedido(
                                                                                                 precioUnitarioTexto = String.format(java.util.Locale.US, "%.2f", costos.precioSugeridoUsd),
                                                                                                 costoPiezaBaseUnitario = costos.costoPiezaBaseUsd,
                                                                                                 costoPasajeUnitario = costos.costoPasajeUsd,
-                                                                                                costoInsumosUnitario = costos.costoInsumosUsd
+                                                                                                costoInsumosUnitario = costos.costoInsumosUsd,
+                                                                                                lineasCostoUnitarias = lineasDesglosadas
                                                                                             )
                                                                                         }
                                                                                     }
