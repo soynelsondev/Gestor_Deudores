@@ -601,7 +601,7 @@ class ResumenViewModel(
             } else {
                 // Cálculo dinámico exacto siempre basado en la fotografía del pedido
                 val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
-                val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && it.totalUsd == cargoOriginal?.montoInicial }
+                val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
 
                 val mat: Double
                 val trans: Double
@@ -755,7 +755,7 @@ class ResumenViewModel(
             val montoAbono = Math.abs(abono.montoRestante).redondear2()
 
             val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
-            val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && it.totalUsd == cargoOriginal?.montoInicial }
+            val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
 
             val pTextil: Double
             val pPasaje: Double

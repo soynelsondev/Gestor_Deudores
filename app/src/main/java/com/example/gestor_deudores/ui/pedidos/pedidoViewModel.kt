@@ -301,7 +301,7 @@ class PedidoViewModel(
             // Cancelamos también el CARGO en Tabla_Deuda para que la deuda desaparezca de 'Mis Cobros'
             val deudasCliente = deudaDao.obtenerDeudasPorDeudorSync(pedidoConCliente.deudorId)
             val cargoAsociado = deudasCliente.find {
-                it.tipo == "CARGO" && (it.descripcion.contains("Pedido #${pedidoConCliente.id}") || it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}") || (it.montoInicial == pedidoConCliente.totalUsd && it.fechaMillis == pedidoConCliente.fechaCreacionMillis))
+                it.tipo == "CARGO" && (it.descripcion.contains("Pedido #${pedidoConCliente.id}") || it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}") || (kotlin.math.abs(it.montoInicial - pedidoConCliente.totalUsd) < 0.005 && it.fechaMillis == pedidoConCliente.fechaCreacionMillis))
             }
             if (cargoAsociado != null) {
                 deudaDao.actualizarDeuda(cargoAsociado.copy(estado = "Cancelado"))
