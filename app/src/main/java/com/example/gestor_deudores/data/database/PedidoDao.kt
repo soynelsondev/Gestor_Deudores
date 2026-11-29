@@ -28,6 +28,9 @@ abstract class PedidoDao {
     @Query("SELECT * FROM pedidos WHERE id = :id")
     abstract suspend fun obtenerPedidoPorId(id: Int): Pedido?
 
+    @Query("SELECT * FROM pedidos WHERE id NOT IN (SELECT DISTINCT pedidoId FROM pedido_costo_lineas)")
+    abstract suspend fun obtenerPedidosSinLineasSync(): List<Pedido>
+
     @Query("""
         SELECT p.id, p.deudorId, p.producto, p.cantidad, p.precioUnitarioUsd, p.totalUsd, 
                p.fechaCreacionMillis, p.fechaEntregaMillis, p.estado, p.notas,
