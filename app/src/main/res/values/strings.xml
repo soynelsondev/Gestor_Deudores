@@ -14,6 +14,13 @@
     <string name="etiqueta_sin_detalle">Sin detalle</string>
     <string name="etiqueta_estimado">Estimado</string>
 
+    <!-- Modal de Información de Insignias -->
+    <string name="titulo_info_sin_detalle">ℹ️ Información: Sin Detalle</string>
+    <string name="desc_info_sin_detalle">Este cobro o pedido fue registrado sin desglose individual de insumos. Los sobres muestran el costo total acumulado de la fotografía de la venta.</string>
+    <string name="titulo_info_estimado">ℹ️ Información: Costo Estimado</string>
+    <string name="desc_info_estimado">Este cobro no proviene de un pedido con plantilla registrada. Se calculó utilizando los porcentajes de costo base estimados configurados en tus ajustes.</string>
+    <string name="btn_entendido">Entendido</string>
+
     <!-- Modal de Configuración de Costos Base Estimados -->
     <string name="titulo_dialogo_costos_base">⚙️ Configurar Costos Base Estimados</string>
     <string name="desc_dialogo_costos_base">Ajusta el porcentaje de costo real estimado para cobros que no provengan de un pedido con plantilla:</string>

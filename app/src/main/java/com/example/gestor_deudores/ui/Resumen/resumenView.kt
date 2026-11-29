@@ -1397,6 +1397,9 @@ fun ItemDesgloseAcordeon(
     simbolo: String
 ) {
     var expandido by remember { mutableStateOf(false) }
+    var mostrarInfoDialogoSinDetalle by remember { mutableStateOf(false) }
+    var mostrarInfoDialogoEstimado by remember { mutableStateOf(false) }
+
     val tieneSubitems = item.subItems.isNotEmpty()
     val itemMonto = if (monedaVista == "VES" && tasaBcv > 0) item.montoUsd * tasaBcv else item.montoUsd
 
@@ -1418,7 +1421,7 @@ fun ItemDesgloseAcordeon(
                 if (tieneSubitems) {
                     Icon(
                         imageVector = if (expandido) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Expandir",
+                        contentDescription = "Expandir sub-ítems desglosados",
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -1441,11 +1444,62 @@ fun ItemDesgloseAcordeon(
             ) {
                 item.subItems.forEach { subItem ->
                     val subMonto = if (monedaVista == "VES" && tasaBcv > 0) subItem.montoUsd * tasaBcv else subItem.montoUsd
+                    val esSinDetalle = subItem.concepto.contains("(Sin detalle)")
+                    val esEstimado = subItem.concepto.contains("(Estimado)")
+                    val nombreLimpio = subItem.concepto.replace("(Sin detalle)", "").replace("(Estimado)", "").trim()
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "└ ${subItem.concepto}", fontSize = 11.sp, color = Color.DarkGray)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = "└ $nombreLimpio", fontSize = 11.sp, color = Color.DarkGray)
+                            if (esSinDetalle) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                androidx.compose.material3.Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.clickable { mostrarInfoDialogoSinDetalle = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(text = stringResource(R.string.etiqueta_sin_detalle), fontSize = 9.sp, color = Color.Gray)
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Info,
+                                            contentDescription = "Información sobre Sin detalle",
+                                            modifier = Modifier.size(10.dp),
+                                            tint = Color.Gray
+                                        )
+                                    }
+                                }
+                            } else if (esEstimado) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                androidx.compose.material3.Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.clickable { mostrarInfoDialogoEstimado = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(text = stringResource(R.string.etiqueta_estimado), fontSize = 9.sp, color = MaterialTheme.colorScheme.onErrorContainer)
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Info,
+                                            contentDescription = "Información sobre Costo Estimado",
+                                            modifier = Modifier.size(10.dp),
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Text(
                             text = "$simbolo ${String.format(Locale.getDefault(), "%.2f", subMonto)} (${String.format(Locale.getDefault(), "%.1f", subItem.porcentaje)}%)",
                             fontSize = 11.sp,
@@ -1455,6 +1509,32 @@ fun ItemDesgloseAcordeon(
                 }
             }
         }
+    }
+
+    if (mostrarInfoDialogoSinDetalle) {
+        AlertDialog(
+            onDismissRequest = { mostrarInfoDialogoSinDetalle = false },
+            title = { Text(stringResource(R.string.titulo_info_sin_detalle), fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.desc_info_sin_detalle), fontSize = 13.sp) },
+            confirmButton = {
+                Button(onClick = { mostrarInfoDialogoSinDetalle = false }) {
+                    Text(stringResource(R.string.btn_entendido))
+                }
+            }
+        )
+    }
+
+    if (mostrarInfoDialogoEstimado) {
+        AlertDialog(
+            onDismissRequest = { mostrarInfoDialogoEstimado = false },
+            title = { Text(stringResource(R.string.titulo_info_estimado), fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.desc_info_estimado), fontSize = 13.sp) },
+            confirmButton = {
+                Button(onClick = { mostrarInfoDialogoEstimado = false }) {
+                    Text(stringResource(R.string.btn_entendido))
+                }
+            }
+        )
     }
 }
 
