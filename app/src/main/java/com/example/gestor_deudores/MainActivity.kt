@@ -49,7 +49,9 @@ class MainActivity : ComponentActivity() {
                     return HomeViewModel(
                         baseDeDatos.deudorDao(),
                         baseDeDatos.deudaDao(),
-                        baseDeDatos.perfilNegocioDao()
+                        baseDeDatos.perfilNegocioDao(),
+                        baseDeDatos.pedidoDao(),
+                        baseDeDatos.distribucionAbonoDao()
                     ) as T
                 }
                 if (modelClass.isAssignableFrom(PedidoViewModel::class.java)) {

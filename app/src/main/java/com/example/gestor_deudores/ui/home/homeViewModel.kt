@@ -20,8 +20,11 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.example.gestor_deudores.data.database.DistribucionAbono
 import com.example.gestor_deudores.data.database.PerfilNegocio
 import com.example.gestor_deudores.data.database.PerfilNegocioDao
+import com.example.gestor_deudores.data.utils.redondear2
+import kotlinx.coroutines.flow.first
 
 enum class Pestaña{
     PENDIENTES,
@@ -32,7 +35,9 @@ enum class Pestaña{
 class HomeViewModel(
     private val dao: DeudorDao,
     private val dao2: DeudaDao,
-    private val perfilDao: PerfilNegocioDao
+    private val perfilDao: PerfilNegocioDao,
+    private val pedidoDao: com.example.gestor_deudores.data.database.PedidoDao? = null,
+    private val distribucionAbonoDao: com.example.gestor_deudores.data.database.DistribucionAbonoDao? = null
 ) : ViewModel() {
 
     val listaDeudores = dao.obtenerDeudores().stateIn(
@@ -236,26 +241,59 @@ class HomeViewModel(
         _pestañaActual.value = nuevaPestaña
     }
 
-    fun registrarAbono(deudor: Deudor, montoAbono: Double) {
+    fun registrarAbono(deudor: Deudor, montoAbono: Double, pedidoIdExplicit: Int? = null) {
         viewModelScope.launch {
-            // Obtenemos la fecha actual del teléfono para que el abono quede registrado con el día exacto
             val fechaActual = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
 
             val nuevoAbono = Deuda(
                 idDeudor = deudor.id,
                 montoInicial = 0.0,
-                montoRestante = -montoAbono, // ¡El truco de magia! El signo negativo restará la deuda total
+                montoRestante = -montoAbono,
                 tipoDeuda = "Abono / Pago Parcial",
                 fecha = fechaActual,
                 fechaMillis = System.currentTimeMillis(),
                 tipo = "ABONO",
                 descripcion = "Abono registrado desde la pantalla principal",
-                rol = "PAGO", // Puedes usar un rol especial o dejarlo vacío
-                estado = "Activo" // Debe coincidir con lo que suma tu DAO
+                rol = "PAGO",
+                estado = "Activo"
             )
 
-            // Insertamos el recibo en la base de datos
-            dao2.agregarDeuda(nuevoAbono)
+            val abonoId = dao2.agregarDeuda(nuevoAbono).toInt()
+
+            if (pedidoDao != null && distribucionAbonoDao != null) {
+                val pedidosCliente = pedidoDao.obtenerPedidosConCliente().first()
+                    .filter { it.deudorId == deudor.id && it.estado.uppercase() != "CANCELADO" }
+                    .sortedBy { it.fechaCreacionMillis }
+
+                val pedidoAsignado = if (pedidoIdExplicit != null) {
+                    pedidosCliente.find { it.id == pedidoIdExplicit }
+                } else if (pedidosCliente.isNotEmpty()) {
+                    pedidosCliente.first()
+                } else null
+
+                if (pedidoAsignado != null) {
+                    val prop = if (pedidoAsignado.totalUsd > 0.0) montoAbono / pedidoAsignado.totalUsd else 1.0
+                    val mat = (pedidoAsignado.costoPiezaBaseUsd * prop).redondear2()
+                    val trans = (pedidoAsignado.costoPasajeUsd * prop).redondear2()
+                    val ins = (pedidoAsignado.costoInsumosUsd * prop).redondear2()
+                    val gan = (montoAbono - (mat + trans + ins)).coerceAtLeast(0.0).redondear2()
+
+                    val distribucion = DistribucionAbono(
+                        abonoId = abonoId,
+                        pedidoId = pedidoAsignado.id,
+                        tipoAbono = "VENTA_PEDIDO",
+                        montoUsd = montoAbono,
+                        material = mat,
+                        transporte = trans,
+                        insumos = ins,
+                        miPago = 0.0,
+                        ganancia = gan,
+                        origen = "EXACTO",
+                        fechaMillis = System.currentTimeMillis()
+                    )
+                    distribucionAbonoDao.agregarDistribucion(distribucion)
+                }
+            }
         }
     }
 
