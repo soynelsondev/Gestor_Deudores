@@ -761,6 +761,7 @@ class ResumenViewModel(
 
             val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
             val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+            val pedidosCliente = pedidos.filter { it.deudorId == abono.idDeudor && it.estado.uppercase() != "CANCELADO" }
 
             val pTextil: Double
             val pPasaje: Double
@@ -774,7 +775,11 @@ class ResumenViewModel(
                 pPasaje = (pedidoFotografia.costoPasajeUsd * proporcion).redondear2()
                 pInsumo = (pedidoFotografia.costoInsumosUsd * proporcion).redondear2()
                 pGanancia = (montoAbono - (pTextil + pPasaje + pInsumo)).coerceAtLeast(0.0).redondear2()
-                nombreInsumoReal = "Pieza Base: ${pedidoFotografia.nombrePiezaBase}"
+                nombreInsumoReal = if (pedidosCliente.size > 1) {
+                    "Pieza Base: Múltiples Productos (${pedidosCliente.size})"
+                } else {
+                    "Pieza Base: ${pedidoFotografia.nombrePiezaBase}"
+                }
             } else {
                 pTextil = (montoAbono * (config.pctTextil / 100.0)).redondear2()
                 pPasaje = (montoAbono * (config.pctPasaje / 100.0)).redondear2()
@@ -782,7 +787,10 @@ class ResumenViewModel(
                 pGanancia = (montoAbono - (pTextil + pPasaje + pInsumo)).coerceAtLeast(0.0).redondear2()
             }
 
-            val lineasDelPedido = if (pedidoFotografia != null) {
+            val orderIdsCliente = pedidosCliente.map { it.id }
+            val lineasDelPedido = if (orderIdsCliente.isNotEmpty()) {
+                dbData.lineasCosto.filter { it.pedidoId in orderIdsCliente }
+            } else if (pedidoFotografia != null) {
                 dbData.lineasCosto.filter { it.pedidoId == pedidoFotografia.id }
             } else emptyList()
 
@@ -842,7 +850,7 @@ class ResumenViewModel(
                         fechaStr = abono.fecha,
                         desgloseItems = listOf(
                             DesglosePagoItem(nombreInsumoReal, pTextil, (pTextil / montoAbono * 100).toFloat(), subItemsMatUi),
-                            DesglosePagoItem("Pasajes & Transporte", pPasaje, (pPasaje / montoAbono * 100).toFloat(), subItemsTransUi),
+                            DesglosePagoItem("Servicios & Logística", pPasaje, (pPasaje / montoAbono * 100).toFloat(), subItemsTransUi),
                             DesglosePagoItem("Costos Adicionales de Producción", pInsumo, (pInsumo / montoAbono * 100).toFloat(), subItemsInsUi),
                             DesglosePagoItem("Ganancia Neta Libre", pGanancia, (pGanancia / montoAbono * 100).toFloat())
                         )
@@ -900,7 +908,7 @@ class ResumenViewModel(
                     fechaStr = "Consolidado Período",
                     desgloseItems = listOf(
                         DesglosePagoItem("Material Base (Sublimación/Rígidos)", asignadoMaterialUsd, (asignadoMaterialUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidadoMat),
-                        DesglosePagoItem("Pasajes & Transporte", asignadoTransporteUsd, (asignadoTransporteUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidadoTrans),
+                        DesglosePagoItem("Servicios & Logística", asignadoTransporteUsd, (asignadoTransporteUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidadoTrans),
                         DesglosePagoItem("Costos Adicionales de Producción", asignadoInsumosUsd, (asignadoInsumosUsd / ingresosCobradosUsd * 100).toFloat(), subItemsConsolidadoIns),
                         DesglosePagoItem("Ganancia Neta Libre", gananciaLibreUsd, (gananciaLibreUsd / ingresosCobradosUsd * 100).toFloat())
                     )
