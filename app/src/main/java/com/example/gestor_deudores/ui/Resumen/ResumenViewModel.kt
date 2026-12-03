@@ -240,6 +240,8 @@ class ResumenViewModel(
         }
     }
 
+    private val abonosEnProcesoGuardado = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
     private val _periodoSeleccionado = MutableStateFlow(PeriodoFiltro.ESTE_MES)
     val periodoSeleccionado = _periodoSeleccionado.asStateFlow()
 
@@ -633,7 +635,8 @@ class ResumenViewModel(
                 val pedidoIdAuto = pedidoFotografia?.id
                 val fechaAuto = obtenerFechaMillisValida(abono)
                 
-                if (distExistente == null) {
+                if (distExistente == null && abonoIdAuto !in abonosEnProcesoGuardado) {
+                    abonosEnProcesoGuardado.add(abonoIdAuto)
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         try {
                             val distAuto = DistribucionAbono(
@@ -652,6 +655,8 @@ class ResumenViewModel(
                             distribucionAbonoDao.agregarDistribucion(distAuto)
                         } catch (e: Exception) {
                             // Ignorar si ya existe
+                        } finally {
+                            abonosEnProcesoGuardado.remove(abonoIdAuto)
                         }
                     }
                 }

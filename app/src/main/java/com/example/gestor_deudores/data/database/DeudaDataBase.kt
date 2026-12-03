@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CategoriaGasto::class, Gasto::class, Retiro::class, MovimientoCuenta::class,
         CierreCaja::class, PedidoCostoLinea::class
     ],
-    version = 33,
+    version = 34,
     exportSchema = true
 )
 abstract class DeudaDataBase : RoomDatabase() {
@@ -718,6 +718,23 @@ abstract class DeudaDataBase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_33_34 = object : Migration(33, 34) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    DELETE FROM distribucion_abonos 
+                    WHERE id NOT IN (
+                        SELECT MIN(id) 
+                        FROM distribucion_abonos 
+                        GROUP BY abonoId
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_distribucion_abonos_abonoId`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_distribucion_abonos_abonoId` ON `distribucion_abonos` (`abonoId`)")
+            }
+        }
+
         fun getDatabase(context: Context): DeudaDataBase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -733,7 +750,8 @@ abstract class DeudaDataBase : RoomDatabase() {
                         MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21,
                         MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25,
                         MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
-                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33
+                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33,
+                        MIGRATION_33_34
                     )
                     .build()
 

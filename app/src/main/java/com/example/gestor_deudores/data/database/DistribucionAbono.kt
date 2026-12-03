@@ -16,7 +16,7 @@ import androidx.room.PrimaryKey
         )
     ],
     indices = [
-        Index(value = ["abonoId"]),
+        Index(value = ["abonoId"], unique = true),
         Index(value = ["pedidoId"]),
         Index(value = ["fechaMillis"])
     ]

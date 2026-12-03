@@ -3,16 +3,17 @@ package com.example.gestor_deudores.data.database
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface DistribucionAbonoDao {
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun agregarDistribucion(distribucion: DistribucionAbono): Long
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun agregarDistribuciones(distribuciones: List<DistribucionAbono>)
 
     @Update
