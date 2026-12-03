@@ -98,14 +98,17 @@ La base de datos Room (`DeudaDataBase.kt`) gestiona las siguientes entidades pri
 
 ### Caso Probado: Pedido creado desde Pedidos y Pagado desde "Mis Cobros"
 * **Escenario**:
-  - Se creó un pedido para el producto "Franela Stamp / DTF" desde el módulo **Pedidos** vinculada a una plantilla del **Cotizador** ($6.14 costo de producción = $3.90 franela + $1.50 DTF + $0.67 transporte + $0.07 empaque; $12.00 precio de venta; **+$5.86 / +$5.87 de ganancia libre real**).
+  - Se creó un pedido para el producto "Franela Stamp / DTF" desde el módulo **Pedidos** vinculado a una plantilla del **Cotizador** ($6.14 costo de producción = $3.90 franela + $1.50 DTF + $0.67 transporte + $0.07 empaque; $12.00 precio de venta; **+$5.86 / +$5.87 de ganancia libre real**).
   - Posteriormente, desde **Mis Cobros**, se registró el cobro completo de $12.00.
 * **¿Por qué anteriormente mostró $5.30 de ganancia y cayó en modo "Estimado"?**:
-  - Al registrar el abono manual desde Mis Cobros, la deducción del pedido en `ResumenViewModel` buscaba el pedido mediante igualdad flotante exacta (`==`) o usaba `.find` singular. Al fallar el vínculo por precisión o tipo de cargo, el sistema caía en el modo de respaldo **`ESTIMADO`**, aplicando los porcentajes por defecto (32.5% material, 8.3% pasaje, 15.0% insumos, 44.2% ganancia = $5.30 de ganancia).
-* **Solución Aplicada para CUALQUIER Producto**:
-  1. **Tolerancia en Centavos**: Se sustituyó la comparación `==` por `kotlin.math.abs(a - b) < 0.005`, garantizando que el abono se vincule siempre con el pedido real.
-  2. **Auto-Recuperación en `init`**: `ResumenViewModel` ejecuta `recuperarLineasPedidosExistentes` al abrir la app, poblando `pedido_costo_lineas` para pedidos creados o pendientes.
-  3. **Modo `EXACTO` Garantizado**: Al existir las líneas relacionales en `pedido_costo_lineas`, la Radiografía procesa la venta en modo `EXACTO`, mostrando la Ganancia Neta Libre de **$5.87 exactos** y desglosando los $6.14 en sus insumos reales (Franela $3.90, DTF $1.50, Transporte $0.67, Empaque $0.07) para **CUALQUIER tipo de producto personalizado**.
+  - Al saldar totalmente la deuda del pedido ($12.00), el estado de la deuda en la base de datos cambió a `"Cancelado"`.
+  - La búsqueda del pedido original en `ResumenViewModel` se realizaba filtrando únicamente por `cargosActivos` (`estado != "Cancelado"`). Al quedar cancelado el cargo, la consulta devolvía `null`, el sistema no encontraba la fotografía del pedido y caía al modo de respaldo **`ESTIMADO`**, aplicando los porcentajes por defecto (32.5% material, 8.3% pasaje, 15.0% insumos, **44.2% ganancia = $5.30 de ganancia**).
+  - Además, el sistema no aprovechaba el enlace relacional `pedidoId` de `distribucion_abonos` ni reutilizaba las distribuciones previas guardadas con `origen == "EXACTO"`.
+* **Solución Definitiva Aplicada**:
+  1. **Búsqueda Global en `todosLosCargos`**: Se ajustó `ResumenViewModel` para consultar `todosLosCargos` (`deudas.filter { it.tipo == "CARGO" }`) independientemente de si la deuda fue saldada o está en estado `"Cancelado"`.
+  2. **Priorización por `pedidoId` de Distribución**: Si la distribución guardada cuenta con `pedidoId`, se consulta directamente el pedido por ID.
+  3. **Respeto a Distribuciones Guardadas**: Si la distribución en `distribucion_abonos` tiene `origen == "EXACTO"`, se reutilizan sus montos exactos de material, transporte, insumos y ganancia.
+  4. **Modo `EXACTO` Garantizado**: La Radiografía procesa la venta en modo `EXACTO`, mostrando la Ganancia Neta Libre de **$5.87 exactos** y desglosando los $6.14 en sus insumos reales (Franela $3.90, DTF $1.50, Transporte $0.67, Empaque $0.07) para **CUALQUIER tipo de producto personalizado**.
 
 ---
 
@@ -126,9 +129,9 @@ La base de datos Room (`DeudaDataBase.kt`) gestiona las siguientes entidades pri
 
 ---
 
-## 🧪 7. SUITE DE PRUEBAS UNITARIAS VERIFICADAS (56 PASADAS)
+## 🧪 7. SUITE DE PRUEBAS UNITARIAS VERIFICADAS (57 PASADAS)
 
-El proyecto cuenta con 56 pruebas unitarias ejecutadas exitosamente con `./gradlew testDebugUnitTest`:
+El proyecto cuenta con 57 pruebas unitarias ejecutadas exitosamente con `./gradlew testDebugUnitTest`:
 
 * **`RepartoProporcionalUtilsTest`** (10 pruebas): Reparto proporcional, residuos impares, listas vacías, totales cero, pesos con cero, 200 iteraciones aleatorias y validación de excepciones.
 * **`LineasCostoPlantillaTest`** (3 pruebas): Equivalencia de desgloses con plantillas tradicionales, insumos dinámicos y conversión a Bolívares.
@@ -139,6 +142,7 @@ El proyecto cuenta con 56 pruebas unitarias ejecutadas exitosamente con `./gradl
 * **`ResumenViewModelLineasTest` y `ResumenViewModelMultiPedidoTest`** (2 pruebas): Bandera `USAR_LINEAS_EN_RADIOGRAFIA` y consolidación multi-pedido para clientes con múltiples compras.
 * **`ResumenViewTextosTest` y `ResumenViewInsigniasTest`** (2 pruebas): Ausencia de multiplicaciones rígidas (0.40/0.30/0.15) e integración de insignias de ayuda.
 * **`VinculoVinculacionToleranciaTest`** (2 pruebas): Vínculo con tolerancia `< 0.005` ante imprecisiones de punto flotante.
+* **`ResumenVinculoCanceladoTest`** (1 prueba): Vinculación de abonos a deudas canceladas/pagadas verificando la ganancia neta exacta de $5.87.
 * **`HomeViewModelAbonoExplicitTest` y `AutoRecuperacionTest`** (2 pruebas): Asignación explícita/implícita de abonos y recuperación inteligente por nombre de plantilla.
 * **`RadiografiaDebugExporterTest` y `DiagnosticoVinculosTest`** (Pruebas instrumentadas en `androidTest`): Exportación baseline JSON y auditoría de marcas de calidad de vínculos.
 
@@ -148,8 +152,9 @@ El proyecto cuenta con 56 pruebas unitarias ejecutadas exitosamente con `./gradl
 
 1. **Estado Actual**:
    - Tareas T0.1 a T4.1 de la Radiografía v3 totalmente completadas y verificadas.
+   - Vinculación de pedidos pagados/cancelados corregida y validada.
    - Base de datos en **Room v34**.
-   - Suite de pruebas pasando al 100% (`56 passed, 0 skipped, 0 failed`).
+   - Suite de pruebas pasando al 100% (`57 passed, 0 skipped, 0 failed`).
 2. **Recomendación para Continuar**:
    - En el próximo chat, se puede continuar directamente con las tareas de pulido final o características adicionales sobre la base de esta documentación.
    - Todo cambio financiero debe seguir manejándose en centavos enteros (`Long`) con `repartirProporcional` y compuerta de tolerancia (<= 0.006).
