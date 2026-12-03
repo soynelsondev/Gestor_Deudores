@@ -21,6 +21,9 @@ interface PlantillaDao {
     @Query("SELECT * FROM plantillas_cotizacion ORDER BY nombrePlantilla ASC")
     fun obtenerTodasLasPlantillas(): Flow<List<PlantillaCotizacion>>
 
+    @Query("SELECT * FROM plantillas_cotizacion ORDER BY nombrePlantilla ASC")
+    suspend fun obtenerTodasLasPlantillasSync(): List<PlantillaCotizacion>
+
     @Query("SELECT * FROM plantillas_cotizacion WHERE id = :id LIMIT 1")
     suspend fun obtenerPlantillaPorId(id: Int): PlantillaCotizacion?
 

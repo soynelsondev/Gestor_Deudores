@@ -11,16 +11,25 @@ import kotlin.math.abs
 /**
  * RECUPERACIÓN DE LÍNEAS DE PEDIDOS EXISTENTES CON COMPUERTA 0.006.
  * Procesa todos los pedidos anteriores almacenados en la base de datos que no tengan líneas
- * en pedido_costo_lineas. Para cada artículo con plantillaId, regenera sus líneas desglosadas
- * y valida que coincidan con la fotografía original del pedido con tolerancia <= 0.006.
+ * en pedido_costo_lineas. Para cada artículo con plantillaId o coincidencia por nombre,
+ * regenera sus líneas desglosadas y valida que coincidan con la fotografía original del pedido
+ * con tolerancia <= 0.006.
  * Si pasa la compuerta, guarda las líneas con tipoDetalle = "RECUPERADO".
  * Si no pasa la compuerta (precios modificados o plantilla borrada), asigna la línea "Sin detalle" con tipoDetalle = "SIN_DETALLE".
  *
  * @return Pair(pedidosRecuperadosCount, pedidosTotalesProcesadosCount)
  */
 suspend fun recuperarLineasPedidosExistentes(db: DeudaDataBase): Pair<Int, Int> {
+    return recuperarLineasPedidosExistentes(db.pedidoDao(), db.plantillaDao(), db.pedidoCostoLineaDao())
+}
+
+suspend fun recuperarLineasPedidosExistentes(
+    pedidoDao: com.example.gestor_deudores.data.database.PedidoDao,
+    plantillaDao: com.example.gestor_deudores.data.database.PlantillaDao,
+    pedidoCostoLineaDao: com.example.gestor_deudores.data.database.PedidoCostoLineaDao
+): Pair<Int, Int> {
     val gson = Gson()
-    val pedidosSinLineas = db.pedidoDao().obtenerPedidosSinLineasSync()
+    val pedidosSinLineas = pedidoDao.obtenerPedidosSinLineasSync()
     if (pedidosSinLineas.isEmpty()) return Pair(0, 0)
 
     var pedidosRecuperadosCount = 0
@@ -31,7 +40,6 @@ suspend fun recuperarLineasPedidosExistentes(db: DeudaDataBase): Pair<Int, Int> 
     for (pedido in pedidosSinLineas) {
         pedidosTotalesProcesadosCount++
 
-        // 1. Deserializar listaArticulos de las notas del pedido
         val listaArticulos: List<ArticuloPedido> = try {
             if (pedido.notas.contains("[ARTICULOS_JSON]") && pedido.notas.contains("[/ARTICULOS_JSON]")) {
                 val json = pedido.notas.substringAfter("[ARTICULOS_JSON]").substringBefore("[/ARTICULOS_JSON]")
@@ -63,6 +71,8 @@ suspend fun recuperarLineasPedidosExistentes(db: DeudaDataBase): Pair<Int, Int> 
                 val candidatosSobre = mutableListOf<CandidatoRecuperado>()
 
                 if (listaArticulos.isNotEmpty()) {
+                    val plantillasTodas = plantillaDao.obtenerTodasLasPlantillasSync()
+
                     for ((idxArt, art) in listaArticulos.withIndex()) {
                         val cantArt = art.obtenerCantidadTotal().coerceAtLeast(1)
                         val targetUnit = when (sobre) {
@@ -72,48 +82,46 @@ suspend fun recuperarLineasPedidosExistentes(db: DeudaDataBase): Pair<Int, Int> 
                         }
 
                         val pId = art.plantillaId
+                        val prodNombre = art.producto.trim()
+                        val piezaNombre = art.nombrePiezaBase.trim()
+
                         val plantilla = if (pId != null) {
-                            db.plantillaDao().obtenerPlantillaPorId(pId)
+                            plantillaDao.obtenerPlantillaPorId(pId)
+                        } else if (prodNombre.isNotBlank() || piezaNombre.isNotBlank()) {
+                            plantillasTodas.find { p ->
+                                (prodNombre.isNotBlank() && (p.nombrePlantilla.contains(prodNombre, ignoreCase = true) || prodNombre.contains(p.nombrePlantilla, ignoreCase = true))) ||
+                                (piezaNombre.isNotBlank() && (p.nombrePlantilla.contains(piezaNombre, ignoreCase = true) || piezaNombre.contains(p.nombrePlantilla, ignoreCase = true)))
+                            }
                         } else null
 
-                        if (plantilla != null) {
-                            val lineasRegeneradas = desglosarLineasPlantilla(plantilla, 1.0, cantArt)
-                            val lineasArtSobre = lineasRegeneradas.filter { it.sobre == sobre }
-                            val sumaUnitarias = lineasArtSobre.sumOf { it.costoUnitarioSinRedondearUsd }
+                        val lineasArtSobre = if (art.lineasCostoUnitarias.isNotEmpty()) {
+                            art.lineasCostoUnitarias.filter { it.sobre == sobre }
+                        } else if (plantilla != null) {
+                            desglosarLineasPlantilla(plantilla, 1.0, cantArt).filter { it.sobre == sobre }
+                        } else emptyList()
 
-                            val pasoCompuerta = lineasArtSobre.isNotEmpty() &&
-                                    abs(sumaUnitarias.redondear2() - targetUnit) <= 0.006
+                        val sumaUnitarias = lineasArtSobre.sumOf { it.costoUnitarioSinRedondearUsd }
+                        val pasoCompuerta = lineasArtSobre.isNotEmpty() &&
+                                abs(sumaUnitarias.redondear2() - targetUnit) <= 0.006
 
-                            if (pasoCompuerta) {
-                                tuvoAlMenosUnRecuperado = true
-                                lineasArtSobre.forEach { l ->
-                                    candidatosSobre.add(
-                                        CandidatoRecuperado(
-                                            idxArticulo = idxArt,
-                                            nombre = l.nombre,
-                                            costoTotalSinRedondearUsd = l.costoUnitarioSinRedondearUsd * cantArt,
-                                            tipoDetalle = "RECUPERADO"
-                                        )
+                        if (pasoCompuerta) {
+                            tuvoAlMenosUnRecuperado = true
+                            lineasArtSobre.forEach { l ->
+                                candidatosSobre.add(
+                                    CandidatoRecuperado(
+                                        idxArticulo = idxArt,
+                                        nombre = l.nombre,
+                                        costoTotalSinRedondearUsd = l.costoUnitarioSinRedondearUsd * cantArt,
+                                        tipoDetalle = "RECUPERADO"
                                     )
-                                }
-                            } else {
-                                if (targetUnit > 0.0) {
-                                    Log.w(
-                                        "RecuperacionPedidos",
-                                        "Pedido #${pedido.id} Artículo #$idxArt ($sobre) no pasó compuerta: suma=$sumaUnitarias vs target=$targetUnit"
-                                    )
-                                    candidatosSobre.add(
-                                        CandidatoRecuperado(
-                                            idxArticulo = idxArt,
-                                            nombre = "Sin detalle",
-                                            costoTotalSinRedondearUsd = targetUnit * cantArt,
-                                            tipoDetalle = "SIN_DETALLE"
-                                        )
-                                    )
-                                }
+                                )
                             }
                         } else {
                             if (targetUnit > 0.0) {
+                                Log.w(
+                                    "RecuperacionPedidos",
+                                    "Pedido #${pedido.id} Artículo #$idxArt ($sobre) no pasó compuerta: suma=$sumaUnitarias vs target=$targetUnit"
+                                )
                                 candidatosSobre.add(
                                     CandidatoRecuperado(
                                         idxArticulo = idxArt,
@@ -137,7 +145,7 @@ suspend fun recuperarLineasPedidosExistentes(db: DeudaDataBase): Pair<Int, Int> 
                         costoCentavos = totalCentavosSobre,
                         tipoDetalle = "SIN_DETALLE"
                     )
-                    db.pedidoCostoLineaDao().agregarLinea(lineaFallback)
+                    pedidoCostoLineaDao.agregarLinea(lineaFallback)
                 } else {
                     val centavosRepartidos = repartirProporcional(totalCentavosSobre, pesos)
                     val lineasGuardar = mutableListOf<PedidoCostoLinea>()
@@ -157,7 +165,7 @@ suspend fun recuperarLineasPedidosExistentes(db: DeudaDataBase): Pair<Int, Int> 
                         }
                     }
                     if (lineasGuardar.isNotEmpty()) {
-                        db.pedidoCostoLineaDao().agregarLineas(lineasGuardar)
+                        pedidoCostoLineaDao.agregarLineas(lineasGuardar)
                     }
                 }
             }

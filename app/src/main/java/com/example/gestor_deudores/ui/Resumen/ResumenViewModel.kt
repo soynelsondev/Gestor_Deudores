@@ -242,6 +242,22 @@ class ResumenViewModel(
 
     private val abonosEnProcesoGuardado = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
+    init {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                if (pedidoCostoLineaDao != null) {
+                    com.example.gestor_deudores.data.utils.recuperarLineasPedidosExistentes(
+                        pedidoDao = pedidoDao,
+                        plantillaDao = plantillaDao,
+                        pedidoCostoLineaDao = pedidoCostoLineaDao
+                    )
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("ResumenViewModel", "Error al auto-recuperar líneas de pedidos existentes", e)
+            }
+        }
+    }
+
     private val _periodoSeleccionado = MutableStateFlow(PeriodoFiltro.ESTE_MES)
     val periodoSeleccionado = _periodoSeleccionado.asStateFlow()
 
