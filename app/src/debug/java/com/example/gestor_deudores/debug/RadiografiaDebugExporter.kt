@@ -97,7 +97,7 @@ object RadiografiaDebugExporter {
         val abonosHistoricos = deudas.filter { it.tipo == "ABONO" }
             .sortedByDescending { obtenerFechaMillisValida(it) }
 
-        val cargosActivos = deudas.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
+        val todosLosCargos = deudas.filter { it.tipo == "CARGO" }
 
         val desgloseCalculadoList = mutableListOf<DataBaselineAbono>()
 
@@ -114,16 +114,21 @@ object RadiografiaDebugExporter {
             val origenStr: String
             val pedidoIdDeducido: Int?
 
-            if (distExistente != null && distExistente.tipoAbono == "NO_AFECTA") {
+            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.origen == "EXACTO")) {
                 mat = distExistente.material
                 trans = distExistente.transporte
                 ins = distExistente.insumos
                 gan = distExistente.ganancia
-                origenStr = "NO_AFECTA"
+                origenStr = distExistente.origen
                 pedidoIdDeducido = distExistente.pedidoId
             } else {
-                val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
-                val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                val pedidoFotografia = if (distExistente?.pedidoId != null) {
+                    pedidos.find { it.id == distExistente.pedidoId }
+                } else {
+                    val cargoOriginal = todosLosCargos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
+                    pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                        ?: pedidos.find { it.deudorId == abono.idDeudor && kotlin.math.abs(it.totalUsd - montoAbono) < 0.005 }
+                }
                 pedidoIdDeducido = pedidoFotografia?.id
 
                 if (pedidoFotografia != null && (pedidoFotografia.costoPiezaBaseUsd > 0.0 || pedidoFotografia.costoInsumosUsd > 0.0)) {
@@ -160,6 +165,7 @@ object RadiografiaDebugExporter {
 
         // 3. Totales calculados por cada uno de los 6 periodos de PeriodoFiltro
         val mapaTotalesPeriodos = mutableMapOf<String, DataBaselineTotalesPeriodo>()
+        val cargosActivos = deudas.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
 
         for (periodo in PeriodoFiltro.values()) {
             val (inicioMillis, finMillis) = calcularRangoMillis(periodo)
@@ -185,14 +191,19 @@ object RadiografiaDebugExporter {
                 val montoAbono = Math.abs(abono.montoRestante).redondear2()
                 val distExistente = distribuciones.find { it.abonoId == abono.id }
 
-                if (distExistente != null && distExistente.tipoAbono == "NO_AFECTA") {
+                if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.origen == "EXACTO")) {
                     asignadoMat += distExistente.material
                     asignadoTrans += distExistente.transporte
                     asignadoIns += distExistente.insumos
                     ganLibre += distExistente.ganancia
                 } else {
-                    val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
-                    val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                    val pedidoFotografia = if (distExistente?.pedidoId != null) {
+                        pedidos.find { it.id == distExistente.pedidoId }
+                    } else {
+                        val cargoOriginal = todosLosCargos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
+                        pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                            ?: pedidos.find { it.deudorId == abono.idDeudor && kotlin.math.abs(it.totalUsd - montoAbono) < 0.005 }
+                    }
 
                     if (pedidoFotografia != null && (pedidoFotografia.costoPiezaBaseUsd > 0.0 || pedidoFotografia.costoInsumosUsd > 0.0)) {
                         val prop = if (pedidoFotografia.totalUsd > 0.0) montoAbono / pedidoFotografia.totalUsd else 1.0
@@ -268,6 +279,7 @@ object RadiografiaDebugExporter {
 
         val abonos = deudas.filter { it.tipo == "ABONO" }.sortedByDescending { obtenerFechaMillisValida(it) }
         val cargosActivos = deudas.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
+        val todosLosCargos = deudas.filter { it.tipo == "CARGO" }
 
         val detallesVinculos = mutableListOf<DataDetalleVinculoAbono>()
 
@@ -277,15 +289,20 @@ object RadiografiaDebugExporter {
             val montoAbono = Math.abs(abono.montoRestante).redondear2()
             val distExistente = distribuciones.find { it.abonoId == abono.id }
 
-            val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
-            val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+            val cargoOriginal = todosLosCargos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
+            val pedidoFotografia = if (distExistente?.pedidoId != null) {
+                pedidos.find { it.id == distExistente.pedidoId }
+            } else {
+                pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                    ?: pedidos.find { it.deudorId == abono.idDeudor && kotlin.math.abs(it.totalUsd - montoAbono) < 0.005 }
+            }
 
             val origenResultante: String
             val pedidoIdAsignado: Int?
 
-            if (distExistente != null && distExistente.tipoAbono == "NO_AFECTA") {
-                origenResultante = "NO_AFECTA"
-                pedidoIdAsignado = distExistente.pedidoId
+            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.origen == "EXACTO")) {
+                origenResultante = distExistente.origen
+                pedidoIdAsignado = distExistente.pedidoId ?: pedidoFotografia?.id
             } else if (pedidoFotografia != null && (pedidoFotografia.costoPiezaBaseUsd > 0.0 || pedidoFotografia.costoInsumosUsd > 0.0)) {
                 origenResultante = "EXACTO"
                 pedidoIdAsignado = pedidoFotografia.id

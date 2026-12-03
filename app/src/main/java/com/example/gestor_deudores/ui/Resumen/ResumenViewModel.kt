@@ -594,6 +594,7 @@ class ResumenViewModel(
 
         // 3. Cálculo de Cuentas por Cobrar Pendientes en la calle
         val cargosActivos = deudas.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
+        val todosLosCargos = deudas.filter { it.tipo == "CARGO" }
         val totalCargosUsd = cargosActivos.sumOf { it.montoInicial }.redondear2()
         val totalAbonosHistoricosUsd = deudas.filter { it.tipo == "ABONO" }.sumOf { Math.abs(it.montoRestante) }.redondear2()
         val porCobrarUsd = (totalCargosUsd - totalAbonosHistoricosUsd).coerceAtLeast(0.0).redondear2()
@@ -609,17 +610,22 @@ class ResumenViewModel(
             val montoAbono = Math.abs(abono.montoRestante).redondear2()
             val distExistente = dbData.distribuciones.find { it.abonoId == abono.id }
 
-            if (distExistente != null && distExistente.tipoAbono == "NO_AFECTA") {
-                // Abonos especiales o editados manualmente
+            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.origen == "EXACTO")) {
+                // Abonos especiales, editados manualmente o previamente guardados con desglose exacto
                 asignadoMaterialUsd += distExistente.material
                 asignadoTransporteUsd += distExistente.transporte
                 asignadoInsumosUsd += distExistente.insumos
                 asignadoMiPagoUsd += distExistente.miPago
                 gananciaLibreUsd += distExistente.ganancia
             } else {
-                // Cálculo dinámico exacto siempre basado en la fotografía del pedido
-                val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
-                val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                // Búsqueda del pedido: primero por pedidoId explícito en la distribución guardada, luego por coincidencia de cargo del cliente (incluyendo deudas pagadas)
+                val pedidoFotografia = if (distExistente?.pedidoId != null) {
+                    pedidos.find { it.id == distExistente.pedidoId }
+                } else {
+                    val cargoOriginal = todosLosCargos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
+                    pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                        ?: pedidos.find { it.deudorId == abono.idDeudor && kotlin.math.abs(it.totalUsd - montoAbono) < 0.005 }
+                }
 
                 val mat: Double
                 val trans: Double
@@ -775,9 +781,15 @@ class ResumenViewModel(
             val clienteNombre = if (cliente != null) "${cliente.nombre} ${cliente.apellido}" else "Cliente"
             val montoAbono = Math.abs(abono.montoRestante).redondear2()
 
-            val cargoOriginal = cargosActivos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
-            val pedidoFotografia = pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
-            val pedidosCliente = pedidos.filter { it.deudorId == abono.idDeudor && it.estado.uppercase() != "CANCELADO" }
+            val cargoOriginal = todosLosCargos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
+            val distExistente = dbData.distribuciones.find { it.abonoId == abono.id }
+            val pedidoFotografia = if (distExistente?.pedidoId != null) {
+                pedidos.find { it.id == distExistente.pedidoId }
+            } else {
+                pedidos.find { it.deudorId == abono.idDeudor && cargoOriginal != null && kotlin.math.abs(it.totalUsd - cargoOriginal.montoInicial) < 0.005 }
+                    ?: pedidos.find { it.deudorId == abono.idDeudor && kotlin.math.abs(it.totalUsd - montoAbono) < 0.005 }
+            }
+            val pedidosCliente = pedidos.filter { it.deudorId == abono.idDeudor }
 
             val pTextil: Double
             val pPasaje: Double
@@ -785,13 +797,25 @@ class ResumenViewModel(
             val pGanancia: Double
             var nombreInsumoReal = "Insumo Base / Textil"
 
-            if (pedidoFotografia != null && (pedidoFotografia.costoPiezaBaseUsd > 0 || pedidoFotografia.costoInsumosUsd > 0)) {
+            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.origen == "EXACTO")) {
+                pTextil = distExistente.material
+                pPasaje = distExistente.transporte
+                pInsumo = distExistente.insumos
+                pGanancia = distExistente.ganancia
+                nombreInsumoReal = if (pedidoFotografia != null) {
+                    "Pieza Base: ${pedidoFotografia.nombrePiezaBase}"
+                } else if (pedidosCliente.size > 1) {
+                    "Pieza Base: Múltiples Productos (${pedidosCliente.size})"
+                } else {
+                    "Pieza Base / Material"
+                }
+            } else if (pedidoFotografia != null && (pedidoFotografia.costoPiezaBaseUsd > 0 || pedidoFotografia.costoInsumosUsd > 0)) {
                 val proporcion = if (pedidoFotografia.totalUsd > 0) montoAbono / pedidoFotografia.totalUsd else 1.0
                 pTextil = (pedidoFotografia.costoPiezaBaseUsd * proporcion).redondear2()
                 pPasaje = (pedidoFotografia.costoPasajeUsd * proporcion).redondear2()
                 pInsumo = (pedidoFotografia.costoInsumosUsd * proporcion).redondear2()
                 pGanancia = (montoAbono - (pTextil + pPasaje + pInsumo)).coerceAtLeast(0.0).redondear2()
-                nombreInsumoReal = if (pedidosCliente.size > 1) {
+                nombreInsumoReal = if (pedidosCliente.size > 1 && distExistente?.pedidoId == null) {
                     "Pieza Base: Múltiples Productos (${pedidosCliente.size})"
                 } else {
                     "Pieza Base: ${pedidoFotografia.nombrePiezaBase}"
@@ -803,11 +827,11 @@ class ResumenViewModel(
                 pGanancia = (montoAbono - (pTextil + pPasaje + pInsumo)).coerceAtLeast(0.0).redondear2()
             }
 
-            val orderIdsCliente = pedidosCliente.map { it.id }
-            val lineasDelPedido = if (orderIdsCliente.isNotEmpty()) {
-                dbData.lineasCosto.filter { it.pedidoId in orderIdsCliente }
-            } else if (pedidoFotografia != null) {
+            val lineasDelPedido = if (pedidoFotografia != null) {
                 dbData.lineasCosto.filter { it.pedidoId == pedidoFotografia.id }
+            } else if (pedidosCliente.isNotEmpty()) {
+                val orderIdsCliente = pedidosCliente.map { it.id }
+                dbData.lineasCosto.filter { it.pedidoId in orderIdsCliente }
             } else emptyList()
 
             val subItemsMat = com.example.gestor_deudores.data.utils.abrirSobre("MATERIAL", pTextil, lineasDelPedido)
