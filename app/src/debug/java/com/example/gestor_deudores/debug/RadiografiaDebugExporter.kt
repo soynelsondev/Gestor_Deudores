@@ -33,6 +33,13 @@ data class DataBaselineAbono(
     val origen: String
 )
 
+data class DataBaselineCliente(
+    val deudorId: Int,
+    val nombreCompleto: String,
+    val saldoCalculadoUsd: Double,
+    val pestanaActual: String
+)
+
 data class DataBaselineTotalesPeriodo(
     val periodoNombre: String,
     val ingresosCobradosUsd: Double,
@@ -50,7 +57,8 @@ data class RadiografiaBaselineExport(
     val timestampMillis: Long = System.currentTimeMillis(),
     val filasDistribucionAbono: List<DistribucionAbono>,
     val totalesPorPeriodo: Map<String, DataBaselineTotalesPeriodo>,
-    val abonosDesgloseCalculados: List<DataBaselineAbono>
+    val abonosDesgloseCalculados: List<DataBaselineAbono>,
+    val saldosYPestanasClientes: List<DataBaselineCliente> = emptyList()
 )
 
 data class DataDetalleVinculoAbono(
@@ -248,10 +256,29 @@ object RadiografiaDebugExporter {
             )
         }
 
+        // 4. Exportar por cliente su saldo calculado y pestaña correspondiente
+        val saldosYPestanasClientes = deudores.map { deudor ->
+            val deudasCliente = deudas.filter { it.idDeudor == deudor.id }
+            val deudasActivas = deudasCliente.filter { it.estado != "Cancelado" }
+            val saldo = deudasActivas.sumOf { it.montoRestante }.redondear2()
+            val pestana = when {
+                deudor.archivado -> "ARCHIVADOS"
+                saldo > 0.0 -> "PENDIENTES"
+                else -> "HISTORIAL"
+            }
+            DataBaselineCliente(
+                deudorId = deudor.id,
+                nombreCompleto = "${deudor.nombre} ${deudor.apellido}".trim(),
+                saldoCalculadoUsd = saldo,
+                pestanaActual = pestana
+            )
+        }.sortedBy { it.deudorId }
+
         val exportContainer = RadiografiaBaselineExport(
             filasDistribucionAbono = filasDistribucion,
             totalesPorPeriodo = mapaTotalesPeriodos,
-            abonosDesgloseCalculados = desgloseCalculadoList
+            abonosDesgloseCalculados = desgloseCalculadoList,
+            saldosYPestanasClientes = saldosYPestanasClientes
         )
 
         val gson = GsonBuilder().setPrettyPrinting().create()

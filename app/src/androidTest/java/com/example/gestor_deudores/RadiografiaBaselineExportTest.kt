@@ -25,5 +25,6 @@ class RadiografiaBaselineExportTest {
         assertTrue(json.contains("filasDistribucionAbono"))
         assertTrue(json.contains("totalesPorPeriodo"))
         assertTrue(json.contains("abonosDesgloseCalculados"))
+        assertTrue(json.contains("saldosYPestanasClientes"))
     }
 }

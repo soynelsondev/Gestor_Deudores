@@ -158,3 +158,163 @@ El proyecto cuenta con 57 pruebas unitarias ejecutadas exitosamente con `./gradl
 2. **Recomendación para Continuar**:
    - En el próximo chat, se puede continuar directamente con las tareas de pulido final o características adicionales sobre la base de esta documentación.
    - Todo cambio financiero debe seguir manejándose en centavos enteros (`Long`) con `repartirProporcional` y compuerta de tolerancia (<= 0.006).
+
+---
+
+## 🗑️ 9. ELIMINACIÓN, CANCELACIÓN Y COBROS MANUALES
+
+### 9.1 Entidad `Deuda` (`Tabla_Deuda`)
+* **Ubicación:** `app/src/main/java/com/example/gestor_deudores/data/database/entity.kt`
+* **Definición Completa de la Entidad:**
+  ```kotlin
+  @Entity(
+      tableName = "Tabla_Deuda",
+      foreignKeys = [
+          ForeignKey(
+              entity = Deudor::class,
+              parentColumns = ["id"],
+              childColumns = ["idDeudor"],
+              onDelete = ForeignKey.CASCADE
+          )
+      ],
+      indices = [Index(value = ["idDeudor"])]
+  )
+  data class Deuda(
+      @PrimaryKey(autoGenerate = true)
+      var id: Int = 0,
+      val idDeudor: Int,
+      val montoInicial: Double,
+      val montoRestante: Double,
+      val tipoDeuda: String,
+      val fecha: String,
+      val rol: String,
+      val descripcion: String,
+      val estado: String,
+      var tipo: String = "CARGO",
+      var numCuotas: Int = 1,
+      var frecuencia: String = "MENSUAL",
+      var fechaMillis: Long = 0L
+  )
+  ```
+* **Campos `tipo` y `estado` con sus valores posibles y significados:**
+  - `tipo`:
+    - `"CARGO"`: Representa un cobro o saldo deudor añadido a la cuenta del cliente (ej. creación de pedido o deuda manual).
+    - `"ABONO"`: Representa un pago parcial o adelanto (almacenado con `montoRestante` negativo, ej. `-montoAbono`).
+  - `estado`:
+    - `"Pendiente"` / `"Activo"` / `"En Mora"`: La deuda está vigente y pendiente por saldar.
+    - `"Cancelado"`: La deuda o el pedido ha sido pagado/saldado por completo o cancelado.
+    - `"Anulado"`: Registro anulado.
+* **¿Tiene `pedidoId`?**: **NO**. La entidad `Deuda` no posee la columna `pedidoId`.
+
+---
+
+### 9.2 Claves Foráneas (`foreignKeys`) y Cascadas de Borrado (`onDelete`)
+1. **`Deuda` → `Deudor`**: `idDeudor` → `id` (`onDelete = ForeignKey.CASCADE`). Al eliminar un cliente, SQLite elimina automáticamente todas sus deudas.
+2. **`Pedido` → `Deudor`**: `deudorId` → `id` (`onDelete = ForeignKey.CASCADE`). Al eliminar un cliente, SQLite elimina automáticamente todos sus pedidos.
+3. **`DistribucionAbono` → `Deuda`**: `abonoId` → `id` (`onDelete = ForeignKey.CASCADE`). Al eliminar un abono, SQLite elimina automáticamente su distribución.
+4. **`DistribucionAbono` → `Pedido`**: **NO TIENE Clave Foránea**. Posee la columna opcional `pedidoId: Int? = null` indexada, pero sin restricción FK en Room.
+5. **`PedidoCostoLinea` → `Pedido`**: `pedidoId` → `id` (`onDelete = ForeignKey.CASCADE`). Al eliminar un pedido, se borran automáticamente sus líneas de costo desglosadas.
+6. **`MovimientoCuenta` → `CuentaBancaria`**: `cuentaId` → `id` (`onDelete = ForeignKey.CASCADE`).
+7. **`Gasto` → `CategoriaGasto`**: `categoriaId` → `id` (`onDelete = ForeignKey.CASCADE`). (Posee `cuentaId: Int? = null` sin FK).
+8. **`Retiro`**: **NO posee Claves Foráneas** (posee `cuentaId: Int? = null` sin FK).
+9. **Otras Cascadas Encontradas en la Base de Datos:**
+   - **`PedidoImagen` → `Pedido`**: `pedidoId` → `id` (`onDelete = ForeignKey.CASCADE`).
+   - **`PlantillaAtributo` → `PlantillaCotizacion`**: `plantillaId` → `id` (`onDelete = ForeignKey.CASCADE`).
+   - **`PlantillaAtributoOpcion` → `PlantillaAtributo`**: `atributoId` → `id` (`onDelete = ForeignKey.CASCADE`).
+   - **`HistorialPrecioInsumo` → `InsumoBiblioteca`**: `insumoId` → `id` (`onDelete = ForeignKey.CASCADE`).
+
+---
+
+### 9.3 Eliminación en "Mis Cobros"
+* **Ubicación ViewModel:** `app/src/main/java/com/example/gestor_deudores/ui/home/homeViewModel.kt`
+* **Ubicación DAO:** `app/src/main/java/com/example/gestor_deudores/data/database/dao.kt`
+* **Tarjeta de Cliente:**
+  - En la pestaña activa de "Mis Cobros", el botón despliega un modal para **Archivar** (`deudor.copy(archivado = true)`).
+  - El botón para **Eliminar Definitivamente** solo está disponible en la pestaña `ARCHIVADOS`. Al accionarse ejecuta:
+  ```kotlin
+  fun eliminarDeudorDefinitivamente(deudor: Deudor) {
+      viewModelScope.launch {
+          dao2.eliminarDeudasDeUsuario(deudor.id) // Query: DELETE FROM Tabla_Deuda WHERE idDeudor = :idDeudor
+          dao.eliminarDeudor(deudor) // @Delete en DeudorDao
+      }
+  }
+  ```
+  *(Nota: Al eliminarse el `Deudor`, SQLite ejecuta en cascada la eliminación de sus `pedidos` y registros en `Tabla_Deuda`).*
+* **Deudas Individuales en Mis Cobros:** **NO existe un botón para eliminar deudas individuales** en la vista principal de Mis Cobros. Las deudas se saldan mediante abonos o se gestiona la tarjeta completa del cliente.
+
+---
+
+### 9.4 Flujo Completo de Cancelación y Eliminación de Pedidos
+* **Ubicación ViewModel:** `app/src/main/java/com/example/gestor_deudores/ui/pedidos/pedidoViewModel.kt`
+* **1. Cancelar Pedido (`cancelarPedidoConDecisionAbono`):**
+  - **Orden y Tablas Tocadas:**
+    1. `pedidos`: Actualiza el pedido cambiando `estado = "CANCELADO"` y agregando la nota de cancelación.
+    2. `Tabla_Deuda`: Busca el cargo del pedido (`cargoAsociado`) y actualiza `cargoAsociado.copy(estado = "Cancelado")`.
+       - *¿Por qué queda en Mis Cobros?*: Porque la consulta `obtenerDeudasPorDeudor` trae el historial completo de deudas del cliente. La fila permanece en `Tabla_Deuda` marcada con `estado = "Cancelado"`.
+    3. **Si `devolverAbono == true`:** Inserta un nuevo registro en `Tabla_Deuda` con `tipoDeuda = "Devolución Abono"`, `tipo = "ABONO"`, `montoRestante = 0.0` y `estado = "Cancelado"`.
+* **2. Eliminar Pedido Definitivamente (`eliminarPedidoDefinitivamente`):**
+  - **Orden y Tablas Tocadas:**
+    1. `Tabla_Deuda`: Ejecuta `deudaDao.eliminarDeuda(cargoAsociado)`.
+    2. `pedidos`: Ejecuta `pedidoDao.eliminarPedido(pedidoObj)`.
+    3. **Efectos en Cascada:**
+       - `pedido_imagenes`: Eliminadas en cascada por SQLite (`CASCADE`).
+       - `pedido_costo_lineas`: Eliminadas en cascada por SQLite (`CASCADE`).
+       - *(Nota: Los abonos previos guardados en `Tabla_Deuda` o `distribucion_abonos` permanecen en la BD al no tener FK hacia `Pedido`)*.
+
+---
+
+### 9.5 Función `registrarAbono`
+* **Ubicación:** `app/src/main/java/com/example/gestor_deudores/ui/home/homeViewModel.kt`
+* **Comportamiento:**
+  ```kotlin
+  fun registrarAbono(deudor: Deudor, montoAbono: Double, pedidoIdExplicit: Int? = null)
+  ```
+  - Inserta un registro en `Tabla_Deuda` (`tipo = "ABONO"`, `montoRestante = -montoAbono`, `tipoDeuda = "Abono / Pago Parcial"`).
+* **Cuando NO hay pedido (`pedidoAsignado == null`):**
+  - **NO crea `DistribucionAbono` en `homeViewModel`**. (Posteriormente, al abrir el Resumen Financiero, `ResumenViewModel` calcula la distribución estimada en memoria e inserta en diferido la fila con `origen = "ESTIMADO"`).
+* **¿Crea `MovimientoCuenta` y a qué cuenta?**:
+  - **NO**. `registrarAbono` **NO crea ningún `MovimientoCuenta`** ni solicita cuenta bancaria. Los movimientos bancarios se registran de forma independiente en el módulo de Cuentas y Bancos.
+
+---
+
+### 9.6 Definición Exacta de "Ingresos Cobrados"
+* **Ubicación:** `app/src/main/java/com/example/gestor_deudores/ui/Resumen/ResumenViewModel.kt`
+* **Código Relevante:**
+  ```kotlin
+  val deudasEnPeriodo = deudas.filter { deuda ->
+      val fechaValida = obtenerFechaMillisValida(deuda)
+      fechaValida in inicioMillis..finMillis
+  }
+  val abonosEnPeriodo = deudasEnPeriodo.filter { it.tipo == "ABONO" }
+  val ingresosCobradosUsd = abonosEnPeriodo.sumOf { Math.abs(it.montoRestante) }.redondear2()
+  ```
+* **Incluye:** Todos los registros de `Tabla_Deuda` con `tipo == "ABONO"` cuya fecha válida esté dentro del rango del `PeriodoFiltro` seleccionado. Suma el valor absoluto de `montoRestante`.
+* **Excluye:** Registros con `tipo == "CARGO"`, deudas fuera del rango del período. Registros de devolución con `montoRestante = 0.0` aportan `0.0`.
+
+---
+
+### 9.7 Formulario de Registro de Deuda
+* **Ubicación:** `app/src/main/java/com/example/gestor_deudores/ui/registroDeuda/RDeudaViewModel.kt`
+* **Campos:** `idDeudor`, `monto` (Monto inicial USD), `abonoInicial` (Adelanto opcional USD), `tipoDeuda` (Concepto), `fecha`, `rol` (CLIENTE/PROVEEDOR), `descripcion`, `cuotas`, `frecuenciaPago`.
+* **Entidades que Escribe:** Escribe **únicamente en `Tabla_Deuda`**.
+  - Inserta un cargo `Deuda` (`tipo = "CARGO"`, `montoInicial = monto`, `montoRestante = monto`, `estado = "Pendiente"`).
+  - Si `abonoInicial > 0.0`, inserta también un abono `Deuda` (`tipo = "ABONO"`, `montoInicial = 0.0`, `montoRestante = -abonoInicial`, `tipoDeuda = "Abono Inicial"`).
+* **Cálculo de "Monto Restante" y "Por Cobrar" con Pedidos Cancelados:**
+  - En `DeudaDao.kt`:
+    `SELECT SUM(montoRestante) FROM tabla_deuda WHERE idDeudor = :idDelDeudor AND estado != 'Cancelado'`
+  - Gracias a la cláusula `estado != 'Cancelado'`, al cancelar un pedido o deuda (`estado = "Cancelado"`), sus montos son **excluidos** de la suma del saldo restante del cliente y del indicador "Por cobrar" en el Resumen Financiero.
+
+---
+
+### 9.8 Respaldo y Restauración
+* **Ubicación:** `app/src/main/java/com/example/gestor_deudores/data/utils/RespaldoUtils.kt`
+* **Qué Incluye:**
+  1. Base de datos SQLite `control_deudas_db` (tras ejecutar `PRAGMA wal_checkpoint(FULL)`).
+  2. Carpeta de fotografías de pedidos `filesDir/pedidos`.
+  3. Empaquetados en un archivo comprimido `.zip` (o importación directa de archivo `.db` SQLite).
+* **¿Hay Autorespaldo?**: **NO**. El sistema no cuenta con ninguna rutina de backup automático programado. Es un proceso 100% manual ejecutado a demanda del usuario.
+* **Qué Pasa al Restaurar:**
+  1. Cierra la conexión activa de Room (`DeudaDataBase.getDatabase(context).close()`).
+  2. Elimina los archivos temporales de registro WAL (`control_deudas_db-wal` y `control_deudas_db-shm`).
+  3. Sobrescribe la base de datos `control_deudas_db` y reemplaza el directorio de imágenes `filesDir/pedidos`.
+  4. Si la base de datos importada proviene de una versión anterior de la app, Room ejecuta automáticamente las migraciones pendientes al reabrir la base de datos.

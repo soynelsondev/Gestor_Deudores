@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.example.gestor_deudores.data.database.Deuda
 import com.example.gestor_deudores.data.database.MovimientoCuenta
 import com.example.gestor_deudores.ui.Resumen.ResumenUiState
 import java.io.File
@@ -138,6 +139,52 @@ object ExportarCsvUtils {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, "Exportar Extracto de Cuenta (CSV / Excel)"))
+
+            uri
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    fun exportarHistorialClienteCsv(
+        context: Context,
+        clienteNombre: String,
+        historial: List<Deuda>
+    ): Uri? {
+        return try {
+            val formatoFecha = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+            val fechaGeneracionStr = formatoFecha.format(Date())
+
+            val sb = StringBuilder()
+            sb.append("HISTORIAL DE CUENTA DE CLIENTE - ZUBLI\n")
+            sb.append("Cliente:,\"$clienteNombre\"\n")
+            sb.append("Fecha de Generación:,$fechaGeneracionStr\n")
+            sb.append("\n")
+
+            sb.append("ID,Fecha,Tipo,Concepto,Estado,Monto USD\n")
+
+            historial.forEach { deuda ->
+                val conceptoLimpio = (deuda.tipoDeuda + " - " + deuda.descripcion).replace(",", " ").replace("\"", "'")
+                val montoStr = if (deuda.tipo == "ABONO") "-$${Math.abs(deuda.montoRestante)}" else "+$${deuda.montoInicial}"
+                sb.append("${deuda.id},${deuda.fecha},${deuda.tipo},\"$conceptoLimpio\",${deuda.estado},$montoStr\n")
+            }
+
+            val nombreArchivo = "historial_${clienteNombre.lowercase().replace(" ", "_")}.csv"
+            val archivoCsv = File(context.cacheDir, nombreArchivo)
+            FileOutputStream(archivoCsv).use { out ->
+                out.write(sb.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", archivoCsv)
+
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Historial de Cliente: $clienteNombre - Zubli")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Exportar Historial CSV"))
 
             uri
         } catch (e: Exception) {

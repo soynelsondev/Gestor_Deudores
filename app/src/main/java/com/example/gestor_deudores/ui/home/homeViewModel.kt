@@ -32,6 +32,15 @@ enum class Pestaña{
     ARCHIVADOS
 }
 
+sealed class ResultadoEliminacionDeudor {
+    object Exito : ResultadoEliminacionDeudor()
+    data class Bloqueado(
+        val deudor: Deudor,
+        val deudasCount: Int,
+        val pedidosCount: Int
+    ) : ResultadoEliminacionDeudor()
+}
+
 class HomeViewModel(
     private val dao: DeudorDao,
     private val dao2: DeudaDao,
@@ -143,12 +152,33 @@ class HomeViewModel(
         }
     }
 
-    // Si de verdad quieres borrar (solo en Archivados)
-    fun eliminarDeudorDefinitivamente(deudor: Deudor) {
+    // Si de verdad quieres borrar (solo en Archivados) - Valida que no tenga deudas ni pedidos
+    fun intentarEliminarDeudorDefinitivamente(
+        deudor: Deudor,
+        onResultado: (ResultadoEliminacionDeudor) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            dao2.eliminarDeudasDeUsuario(deudor.id)
-            dao.eliminarDeudor(deudor)
+            val deudasCliente = dao2.obtenerDeudasPorDeudorSync(deudor.id)
+            val pedidosCliente = pedidoDao?.obtenerPedidosConCliente()?.first()?.filter { it.deudorId == deudor.id } ?: emptyList()
+
+            if (deudasCliente.isEmpty() && pedidosCliente.isEmpty()) {
+                dao2.eliminarDeudasDeUsuario(deudor.id)
+                dao.eliminarDeudor(deudor)
+                onResultado(ResultadoEliminacionDeudor.Exito)
+            } else {
+                onResultado(
+                    ResultadoEliminacionDeudor.Bloqueado(
+                        deudor = deudor,
+                        deudasCount = deudasCliente.size,
+                        pedidosCount = pedidosCliente.size
+                    )
+                )
+            }
         }
+    }
+
+    fun eliminarDeudorDefinitivamente(deudor: Deudor) {
+        intentarEliminarDeudorDefinitivamente(deudor)
     }
     // --- NUEVO: Obtener el historial completo de UNA sola persona ---
     fun obtenerHistorialDeudor(idDeudor: Int) = dao2.obtenerDeudasPorDeudor(idDeudor)

@@ -103,9 +103,11 @@ import com.example.gestor_deudores.ui.theme.fondo2
 import com.example.gestor_deudores.ui.theme.fondo_claro
 import com.example.gestor_deudores.data.utils.abrirWhatsApp
 import com.example.gestor_deudores.data.utils.RespaldoUtils
+import com.example.gestor_deudores.data.utils.ExportarCsvUtils
 import com.example.gestor_deudores.data.utils.EstadoCobro
 import com.example.gestor_deudores.data.database.Deuda
 import com.example.gestor_deudores.data.database.Deudor
+import kotlinx.coroutines.flow.first
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -197,6 +199,7 @@ fun homePrincipal(
     var mostrarDialogoAbono by remember { mutableStateOf(false) }
     var mostrarDialogoArchivar by remember { mutableStateOf(false) } // <-- NUEVO
     var deudorSeleccionado by remember { mutableStateOf<Deudor?>(null) }
+    var deudorBloqueadoEliminacion by remember { mutableStateOf<ResultadoEliminacionDeudor.Bloqueado?>(null) }
 
     // Si el interruptor está encendido y hay un deudor, dibujamos la ventana por encima de todo
     if (mostrarDialogoAbono && deudorSeleccionado != null) {
@@ -224,17 +227,68 @@ fun homePrincipal(
                 "¿Estás seguro de eliminar a ${deudorSeleccionado!!.nombre} para siempre? Esta acción NO se puede deshacer."
                 else "Se archivará a ${deudorSeleccionado!!.nombre}. Podrás restaurarlo desde la pestaña Archivados.",
             onConfirmar = {
+                val deudorTarget = deudorSeleccionado!!
                 if (pestañaActual == Pestaña.ARCHIVADOS) {
-                    viewModel.eliminarDeudorDefinitivamente(deudorSeleccionado!!)
+                    viewModel.intentarEliminarDeudorDefinitivamente(deudorTarget) { resultado ->
+                        when (resultado) {
+                            is ResultadoEliminacionDeudor.Exito -> {
+                                mostrarDialogoArchivar = false
+                                deudorSeleccionado = null
+                            }
+                            is ResultadoEliminacionDeudor.Bloqueado -> {
+                                mostrarDialogoArchivar = false
+                                deudorSeleccionado = null
+                                deudorBloqueadoEliminacion = resultado
+                            }
+                        }
+                    }
                 } else {
-                    viewModel.archivarDeudor(deudorSeleccionado!!)
+                    viewModel.archivarDeudor(deudorTarget)
+                    mostrarDialogoArchivar = false
+                    deudorSeleccionado = null
                 }
-                mostrarDialogoArchivar = false
-                deudorSeleccionado = null
             },
             onCancelar = {
                 mostrarDialogoArchivar = false
                 deudorSeleccionado = null
+            }
+        )
+    }
+
+    if (deudorBloqueadoEliminacion != null) {
+        val bloqueado = deudorBloqueadoEliminacion!!
+        val context = LocalContext.current
+        val coroutineScope = rememberCoroutineScope()
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deudorBloqueadoEliminacion = null },
+            title = { androidx.compose.material3.Text("No se puede eliminar", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) },
+            text = {
+                androidx.compose.material3.Text(
+                    "Este cliente tiene ${bloqueado.deudasCount} movimiento(s) y ${bloqueado.pedidosCount} pedido(s). Solo se puede archivar.",
+                    color = Color.Black
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val clienteNombre = "${bloqueado.deudor.nombre} ${bloqueado.deudor.apellido}".trim()
+                        coroutineScope.launch {
+                            val historial = viewModel.obtenerHistorialDeudor(bloqueado.deudor.id).first()
+                            ExportarCsvUtils.exportarHistorialClienteCsv(
+                                context = context,
+                                clienteNombre = clienteNombre,
+                                historial = historial
+                            )
+                        }
+                    }
+                ) {
+                    androidx.compose.material3.Text("Exportar Historial", color = fondo2, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deudorBloqueadoEliminacion = null }) {
+                    androidx.compose.material3.Text("Entendido", color = Color.Gray)
+                }
             }
         )
     }
