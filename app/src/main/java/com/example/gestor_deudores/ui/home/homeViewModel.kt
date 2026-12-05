@@ -163,7 +163,7 @@ class HomeViewModel(
 
             if (deudasCliente.isEmpty() && pedidosCliente.isEmpty()) {
                 dao2.eliminarDeudasDeUsuario(deudor.id)
-                dao.eliminarDeudor(deudor)
+                dao.eliminarDeudorSeguro(deudor.id)
                 onResultado(ResultadoEliminacionDeudor.Exito)
             } else {
                 onResultado(

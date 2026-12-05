@@ -24,6 +24,9 @@ interface DeudorDao {
     @Query("SELECT * FROM deudores WHERE id = :id")
     suspend fun obtenerDeudorPorId(id: Int): Deudor?
 
+    @Query("DELETE FROM deudores WHERE id = :id AND NOT EXISTS (SELECT 1 FROM Tabla_Deuda WHERE idDeudor = :id) AND NOT EXISTS (SELECT 1 FROM pedidos WHERE deudorId = :id)")
+    suspend fun eliminarDeudorSeguro(id: Int): Int
+
     @Delete
     suspend fun eliminarDeudor(deudor: Deudor)
 }
