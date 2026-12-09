@@ -55,6 +55,11 @@ data class PedidoBorradorState(
     val listaArticulosJson: String = ""
 )
 
+sealed class ResultadoEliminacionPedido {
+    object Exito : ResultadoEliminacionPedido()
+    object BloqueadoTieneAbonos : ResultadoEliminacionPedido()
+}
+
 class PedidoViewModel(
     private val pedidoDao: PedidoDao,
     private val deudorDao: DeudorDao,
@@ -242,20 +247,50 @@ class PedidoViewModel(
         initialValue = emptyList()
     )
 
-    fun eliminarPedidoDefinitivamente(pedidoConCliente: PedidoConCliente, onExito: () -> Unit = {}) {
+    fun intentarEliminarPedidoDefinitivamente(
+        pedidoConCliente: PedidoConCliente,
+        onResultado: (ResultadoEliminacionPedido) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            val pedidoObj = pedidoDao.obtenerPedidoPorId(pedidoConCliente.id)
-            if (pedidoObj != null) {
-                val deudasCliente = deudaDao.obtenerDeudasPorDeudorSync(pedidoConCliente.deudorId)
-                val cargoAsociado = deudasCliente.find {
-                    it.tipo == "CARGO" && (it.descripcion.contains("Pedido #${pedidoConCliente.id}") || it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}"))
-                }
-                if (cargoAsociado != null) {
-                    deudaDao.eliminarDeuda(cargoAsociado)
-                }
-                pedidoDao.eliminarPedido(pedidoObj)
+            val pedidoObj = pedidoDao.obtenerPedidoPorId(pedidoConCliente.id) ?: run {
+                onResultado(ResultadoEliminacionPedido.Exito)
+                return@launch
             }
-            onExito()
+
+            val distribuciones = distribucionAbonoDao.obtenerPorPedidoSync(pedidoConCliente.id)
+            val deudasCliente = deudaDao.obtenerDeudasPorDeudorSync(pedidoConCliente.deudorId)
+
+            val tieneAbonos = distribuciones.isNotEmpty() || deudasCliente.any {
+                it.tipo == "ABONO" && (
+                    it.descripcion.contains("Pedido #${pedidoConCliente.id}") ||
+                    it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}")
+                )
+            }
+
+            if (tieneAbonos) {
+                onResultado(ResultadoEliminacionPedido.BloqueadoTieneAbonos)
+                return@launch
+            }
+
+            val cargoAsociado = deudasCliente.find {
+                it.tipo == "CARGO" && (
+                    it.descripcion.contains("Pedido #${pedidoConCliente.id}") ||
+                    it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}")
+                )
+            }
+            if (cargoAsociado != null) {
+                deudaDao.eliminarDeuda(cargoAsociado)
+            }
+            pedidoDao.eliminarPedido(pedidoObj)
+            onResultado(ResultadoEliminacionPedido.Exito)
+        }
+    }
+
+    fun eliminarPedidoDefinitivamente(pedidoConCliente: PedidoConCliente, onExito: () -> Unit = {}) {
+        intentarEliminarPedidoDefinitivamente(pedidoConCliente) { resultado ->
+            if (resultado is ResultadoEliminacionPedido.Exito) {
+                onExito()
+            }
         }
     }
 

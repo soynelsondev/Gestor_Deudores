@@ -25,6 +25,9 @@ interface DistribucionAbonoDao {
     @Query("SELECT * FROM distribucion_abonos WHERE abonoId = :abonoId")
     suspend fun obtenerPorAbono(abonoId: Int): DistribucionAbono?
 
+    @Query("SELECT * FROM distribucion_abonos WHERE pedidoId = :pedidoId")
+    suspend fun obtenerPorPedidoSync(pedidoId: Int): List<DistribucionAbono>
+
     @Query("SELECT * FROM distribucion_abonos WHERE fechaMillis BETWEEN :inicioMillis AND :finMillis ORDER BY fechaMillis ASC")
     fun obtenerPorRango(inicioMillis: Long, finMillis: Long): Flow<List<DistribucionAbono>>
 

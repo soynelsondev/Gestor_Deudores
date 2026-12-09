@@ -26,6 +26,13 @@ import com.example.gestor_deudores.data.database.PerfilNegocioDao
 import com.example.gestor_deudores.data.utils.redondear2
 import kotlinx.coroutines.flow.first
 
+data class DeudorDetalle(
+    val deudor: Deudor,
+    val deuda: Deuda,
+    val montoRestante: Double,
+    val estadoCobro: EstadoCobro
+)
+
 enum class Pestaña{
     PENDIENTES,
     HISTORIAL,
@@ -180,6 +187,22 @@ class HomeViewModel(
     fun eliminarDeudorDefinitivamente(deudor: Deudor) {
         intentarEliminarDeudorDefinitivamente(deudor)
     }
+
+    fun borrarTodosLosDatos() {
+        viewModelScope.launch {
+            val todosLosDeudores = dao.obtenerDeudores().first()
+            todosLosDeudores.forEach { deudor ->
+                dao2.eliminarDeudasDeUsuario(deudor.id)
+            }
+            pedidoDao?.obtenerPedidosSinLineasSync()?.forEach { pedido ->
+                pedidoDao.eliminarPedido(pedido)
+            }
+            todosLosDeudores.forEach { deudor ->
+                dao.eliminarDeudor(deudor)
+            }
+        }
+    }
+    
     // --- NUEVO: Obtener el historial completo de UNA sola persona ---
     fun obtenerHistorialDeudor(idDeudor: Int) = dao2.obtenerDeudasPorDeudor(idDeudor)
 
@@ -328,10 +351,4 @@ class HomeViewModel(
     }
 
 }
-data class DeudorDetalle(
-    val deudor: Deudor,
-    val deuda: Deuda,
-    val montoRestante: Double,
-    val estadoCobro: EstadoCobro
-)
 

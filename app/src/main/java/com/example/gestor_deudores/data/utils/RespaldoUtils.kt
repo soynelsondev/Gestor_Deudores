@@ -8,9 +8,11 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.launch
 
 object RespaldoUtils {
 
@@ -185,5 +187,97 @@ object RespaldoUtils {
             }
         }
         return count
+    }
+
+    fun obtenerListaAutorespaldos(context: Context): List<File> {
+        val backupDir = File(context.filesDir, "autobackups")
+        if (!backupDir.exists()) return emptyList()
+        return backupDir.listFiles { _, name -> name.startsWith("auto_") && name.endsWith(".db") }
+            ?.sortedByDescending { it.lastModified() } ?: emptyList()
+    }
+
+    fun crearAutorespaldoInterno(context: Context): Boolean {
+        return try {
+            val db = DeudaDataBase.getDatabase(context)
+            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").close()
+
+            val dbFile = context.getDatabasePath("control_deudas_db")
+            if (!dbFile.exists()) return false
+
+            val backupDir = File(context.filesDir, "autobackups")
+            if (!backupDir.exists()) backupDir.mkdirs()
+
+            val sdf = SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault())
+            val timestamp = sdf.format(java.util.Date())
+            val backupFile = File(backupDir, "auto_$timestamp.db")
+
+            FileInputStream(dbFile).use { input ->
+                FileOutputStream(backupFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+
+            // Rotación: Mantener solo las últimas 5 copias
+            val copiasExistentes = backupDir.listFiles { _, name -> name.startsWith("auto_") && name.endsWith(".db") }
+                ?.sortedByDescending { it.lastModified() } ?: emptyList()
+            
+            if (copiasExistentes.size > 5) {
+                for (i in 5 until copiasExistentes.size) {
+                    copiasExistentes[i].delete()
+                }
+            }
+
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun restaurarDesdeAutorespaldo(context: Context, backupFile: File): Boolean {
+        return try {
+            if (!backupFile.exists()) return false
+
+            val dbFile = context.getDatabasePath("control_deudas_db")
+            val walFile = context.getDatabasePath("control_deudas_db-wal")
+            val shmFile = context.getDatabasePath("control_deudas_db-shm")
+
+            DeudaDataBase.getDatabase(context).close()
+
+            if (walFile.exists()) walFile.delete()
+            if (shmFile.exists()) shmFile.delete()
+
+            FileInputStream(backupFile).use { input ->
+                FileOutputStream(dbFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun limpiarArchivosHuerfanos(context: Context) {
+        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val db = DeudaDataBase.getDatabase(context)
+                val imagenesBD = db.pedidoDao().obtenerTodasLasImagenesSync().map { it.ruta }
+                
+                val carpetaPedidos = File(context.filesDir, "pedidos")
+                if (carpetaPedidos.exists()) {
+                    val archivosFisicos = carpetaPedidos.listFiles() ?: return@launch
+                    for (archivo in archivosFisicos) {
+                        val uriRelativa = "pedidos/${archivo.name}"
+                        if (!imagenesBD.contains(uriRelativa)) {
+                            archivo.delete()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
     }
 }

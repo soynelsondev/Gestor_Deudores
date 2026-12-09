@@ -1263,6 +1263,21 @@ fun TarjetaPedido(
         )
     }
 
+    var mostrarAvisoBloqueoAbonos by remember { mutableStateOf(false) }
+
+    if (mostrarAvisoBloqueoAbonos) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { mostrarAvisoBloqueoAbonos = false },
+            title = { Text("No se puede eliminar", fontWeight = FontWeight.Bold, color = Color.Red) },
+            text = { Text("Este pedido tiene abonos registrados. Debes anular el pedido desde el botón 'Cancelar' si deseas revertirlo.") },
+            confirmButton = {
+                TextButton(onClick = { mostrarAvisoBloqueoAbonos = false }) {
+                    Text("Entendido", color = fondo2)
+                }
+            }
+        )
+    }
+
     if (mostrarCancelarPedido) {
         DialogoCancelarPedidoConAbono(
             pedido = item,
@@ -1271,8 +1286,15 @@ fun TarjetaPedido(
                 viewModel.cancelarPedidoConDecisionAbono(item, devolver, nota) {}
             },
             onEliminarDefinitivamente = {
-                mostrarCancelarPedido = false
-                viewModel.eliminarPedidoDefinitivamente(item)
+                viewModel.intentarEliminarPedidoDefinitivamente(item) { resultado ->
+                    mostrarCancelarPedido = false
+                    when (resultado) {
+                        is ResultadoEliminacionPedido.Exito -> {} // Ya se eliminó en el ViewModel
+                        is ResultadoEliminacionPedido.BloqueadoTieneAbonos -> {
+                            mostrarAvisoBloqueoAbonos = true
+                        }
+                    }
+                }
             },
             onDismiss = { mostrarCancelarPedido = false }
         )
@@ -1521,7 +1543,16 @@ fun TarjetaPedido(
             if (item.estado == "CANCELADO") {
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedButton(
-                    onClick = { viewModel.eliminarPedidoDefinitivamente(item) },
+                    onClick = {
+                        viewModel.intentarEliminarPedidoDefinitivamente(item) { resultado ->
+                            when (resultado) {
+                                is ResultadoEliminacionPedido.Exito -> {}
+                                is ResultadoEliminacionPedido.BloqueadoTieneAbonos -> {
+                                    mostrarAvisoBloqueoAbonos = true
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color.Red.copy(alpha = 0.5f))

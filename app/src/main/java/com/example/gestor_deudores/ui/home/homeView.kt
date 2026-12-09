@@ -143,9 +143,11 @@ fun homePrincipal(
     var mostrarBibliotecaInsumos by remember { mutableStateOf(false) }
     var deudaMaximaPermitida by remember { mutableStateOf(0.0) }
     
-    // --- ESTADOS Y LAUNCHERS PARA RESPALDOS ---
+    // --- ESTADOS Y LAUNCHERS PARA RESPALDOS Y DATOS DE PRUEBA ---
     var uriImportarPendiente by remember { mutableStateOf<Uri?>(null) }
     var mostrarConfirmacionImportar by remember { mutableStateOf(false) }
+    var mostrarRestaurarAutorespaldo by remember { mutableStateOf(false) }
+    var mostrarBorrarDatosPrueba by remember { mutableStateOf(false) }
     val fechaHoyStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
     val launcherExportar = rememberLauncherForActivityResult(
@@ -179,9 +181,13 @@ fun homePrincipal(
             titulo = "Restaurar copia de seguridad",
             mensaje = "¡ATENCIÓN! Se reemplazarán TODOS los clientes y ventas actuales por los datos de la copia de seguridad. Esta acción no se puede deshacer.",
             onConfirmar = {
+                // Crear autorespaldo por seguridad antes de restaurar
+                RespaldoUtils.crearAutorespaldoInterno(context)
+                
                 val exito = RespaldoUtils.importarBaseDatos(context, uriImportarPendiente!!)
                 mostrarConfirmacionImportar = false
                 if (exito) {
+                    RespaldoUtils.limpiarArchivosHuerfanos(context)
                     Toast.makeText(context, "Respaldo restaurado con éxito", Toast.LENGTH_LONG).show()
                     (context as? Activity)?.recreate()
                 } else {
@@ -293,6 +299,97 @@ fun homePrincipal(
         )
     }
 
+    if (mostrarRestaurarAutorespaldo) {
+        val autorespaldos = RespaldoUtils.obtenerListaAutorespaldos(context)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { mostrarRestaurarAutorespaldo = false },
+            title = { androidx.compose.material3.Text("Restaurar Autorespaldo", fontWeight = FontWeight.Bold, color = fondo2) },
+            text = {
+                if (autorespaldos.isEmpty()) {
+                    androidx.compose.material3.Text("No hay copias de seguridad automáticas disponibles.", color = Color.Black)
+                } else {
+                    LazyColumn(modifier = Modifier.height(200.dp)) {
+                        items(autorespaldos) { archivo ->
+                            val fechaUltimaMod = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(Date(archivo.lastModified()))
+                            Card(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
+                                    val exito = RespaldoUtils.restaurarDesdeAutorespaldo(context, archivo)
+                                    mostrarRestaurarAutorespaldo = false
+                                    if (exito) {
+                                        Toast.makeText(context, "Autorespaldo restaurado", Toast.LENGTH_LONG).show()
+                                        (context as? Activity)?.recreate()
+                                    } else {
+                                        Toast.makeText(context, "Error al restaurar", Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                colors = CardDefaults.cardColors(containerColor = fondo_claro)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    androidx.compose.material3.Text(archivo.name, fontWeight = FontWeight.Bold, color = fondo2)
+                                    androidx.compose.material3.Text(fechaUltimaMod, fontSize = 12.sp, color = Color.DarkGray)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { mostrarRestaurarAutorespaldo = false }) {
+                    androidx.compose.material3.Text("Cerrar", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+    if (mostrarBorrarDatosPrueba) {
+        var textoConfirmacion by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { mostrarBorrarDatosPrueba = false },
+            title = { androidx.compose.material3.Text("Borrar datos de prueba", fontWeight = FontWeight.Bold, color = Color.Red) },
+            text = {
+                Column {
+                    androidx.compose.material3.Text(
+                        "Esta acción borrará TODA la base de datos (clientes, pedidos, deudas). Se creará un autorespaldo antes de borrar.\n\nEscribe 'BORRAR' para confirmar.",
+                        color = Color.Black
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = textoConfirmacion,
+                        onValueChange = { textoConfirmacion = it },
+                        singleLine = true,
+                        placeholder = { androidx.compose.material3.Text("BORRAR") }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (textoConfirmacion == "BORRAR") {
+                            // 1. Crear Autorespaldo
+                            RespaldoUtils.crearAutorespaldoInterno(context)
+                            // 2. Limpiar Base de Datos
+                            viewModel.borrarTodosLosDatos()
+                            RespaldoUtils.limpiarArchivosHuerfanos(context)
+                            
+                            mostrarBorrarDatosPrueba = false
+                            Toast.makeText(context, "Datos borrados. Se creó un autorespaldo de seguridad.", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(context, "Debes escribir BORRAR en mayúsculas", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                ) {
+                    androidx.compose.material3.Text("Eliminar Todo", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarBorrarDatosPrueba = false }) {
+                    androidx.compose.material3.Text("Cancelar", color = Color.Gray)
+                }
+            }
+        )
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -377,6 +474,21 @@ fun homePrincipal(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
 
+                // Opción: Restaurar desde Autorespaldo
+                NavigationDrawerItem(
+                    label = { Text("Restaurar desde Autorespaldo", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = estados) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        mostrarRestaurarAutorespaldo = true
+                    },
+                    icon = { Text("🔄", fontSize = 18.sp) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = Color.Transparent
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
@@ -396,6 +508,30 @@ fun homePrincipal(
                         mostrarDialogoPerfil = true
                     },
                     icon = { Text("⚙️", fontSize = 18.sp) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = Color.Transparent
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text(
+                    text = "AJUSTES AVANZADOS",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Gray,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+
+                NavigationDrawerItem(
+                    label = { Text("Borrar datos de prueba", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.Red) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        mostrarBorrarDatosPrueba = true
+                    },
+                    icon = { Text("🗑️", fontSize = 18.sp) },
                     colors = NavigationDrawerItemDefaults.colors(
                         unselectedContainerColor = Color.Transparent
                     ),
