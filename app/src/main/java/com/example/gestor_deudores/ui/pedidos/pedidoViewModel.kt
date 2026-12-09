@@ -13,6 +13,8 @@ import com.example.gestor_deudores.data.database.PlantillaCotizacion
 import com.example.gestor_deudores.data.database.PlantillaDao
 import com.example.gestor_deudores.data.database.DistribucionAbono
 import com.example.gestor_deudores.data.database.DistribucionAbonoDao
+import com.example.gestor_deudores.data.database.EstadoDeuda
+import com.example.gestor_deudores.data.database.TipoMovimiento
 import com.example.gestor_deudores.data.utils.obtenerFechaMillisValida
 import com.example.gestor_deudores.data.utils.redondear2
 import kotlinx.coroutines.flow.Flow
@@ -336,10 +338,13 @@ class PedidoViewModel(
             // Cancelamos también el CARGO en Tabla_Deuda para que la deuda desaparezca de 'Mis Cobros'
             val deudasCliente = deudaDao.obtenerDeudasPorDeudorSync(pedidoConCliente.deudorId)
             val cargoAsociado = deudasCliente.find {
-                it.tipo == "CARGO" && (it.descripcion.contains("Pedido #${pedidoConCliente.id}") || it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}") || (kotlin.math.abs(it.montoInicial - pedidoConCliente.totalUsd) < 0.005 && it.fechaMillis == pedidoConCliente.fechaCreacionMillis))
+                it.tipo == TipoMovimiento.CARGO && (
+                    it.descripcion.contains("Pedido #${pedidoConCliente.id}") ||
+                    it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}")
+                )
             }
             if (cargoAsociado != null) {
-                deudaDao.actualizarDeuda(cargoAsociado.copy(estado = "Cancelado"))
+                deudaDao.actualizarDeuda(cargoAsociado.copy(estado = EstadoDeuda.ANULADA))
             }
 
             if (devolverAbono) {
@@ -352,12 +357,12 @@ class PedidoViewModel(
                     tipoDeuda = "Devolución Abono",
                     fecha = fechaStr,
                     fechaMillis = System.currentTimeMillis(),
-                    tipo = "ABONO",
+                    tipo = TipoMovimiento.ABONO,
                     numCuotas = 1,
                     frecuencia = "MENSUAL",
                     rol = "PAGO",
                     descripcion = "Devolución de abono por cancelación de Pedido #${pedidoConCliente.id}",
-                    estado = "Cancelado"
+                    estado = EstadoDeuda.ANULADA
                 )
                 deudaDao.agregarDeuda(reembolsoDeuda)
             }

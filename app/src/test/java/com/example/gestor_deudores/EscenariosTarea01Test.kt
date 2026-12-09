@@ -81,7 +81,7 @@ class EscenariosTarea01Test {
 
         // Saldo calculado
         val deudas = listOf(cargo, abono)
-        val deudasActivas = deudas.filter { it.estado != "Cancelado" }
+        val deudasActivas = deudas.filter { it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA }
         val saldo = deudasActivas.sumOf { it.montoRestante }.redondear2()
         assertEquals(0.0, saldo, 0.001)
 
@@ -189,7 +189,7 @@ class EscenariosTarea01Test {
         )
 
         // Caso C.1: Cancelar con "devolver abono"
-        val cargoCanceladoC1 = cargoOriginal.copy(estado = "Cancelado")
+        val cargoCanceladoC1 = cargoOriginal.copy(estado = com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA)
         val reembolsoC1 = Deuda(
             id = 302,
             idDeudor = clienteId,
@@ -201,11 +201,11 @@ class EscenariosTarea01Test {
             tipo = "ABONO",
             rol = "PAGO",
             descripcion = "Devolución de abono por cancelación de Pedido #30",
-            estado = "Cancelado"
+            estado = com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA
         )
 
         val deudasC1 = listOf(cargoCanceladoC1, abonoInicial, reembolsoC1)
-        val deudasActivasC1 = deudasC1.filter { it.estado != "Cancelado" }
+        val deudasActivasC1 = deudasC1.filter { it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA }
         val saldoC1 = deudasActivasC1.sumOf { it.montoRestante }.redondear2()
 
         // El saldo queda en -40.0 USD (inconsistencia H2)
@@ -214,7 +214,7 @@ class EscenariosTarea01Test {
         val pestanaC1 = if (saldoC1 > 0.0) "PENDIENTES" else "HISTORIAL"
         assertEquals("HISTORIAL", pestanaC1)
 
-        val cargosActivosC1 = deudasC1.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
+        val cargosActivosC1 = deudasC1.filter { it.tipo == "CARGO" && it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA }
         val abonosHistoricosC1 = deudasC1.filter { it.tipo == "ABONO" }
         val totalCargosC1 = cargosActivosC1.sumOf { it.montoInicial }
         val totalAbonosC1 = abonosHistoricosC1.sumOf { abs(it.montoRestante) }
@@ -223,7 +223,7 @@ class EscenariosTarea01Test {
 
         // Caso C.2: Cancelar con "conservar abono"
         val deudasC2 = listOf(cargoCanceladoC1, abonoInicial)
-        val deudasActivasC2 = deudasC2.filter { it.estado != "Cancelado" }
+        val deudasActivasC2 = deudasC2.filter { it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA }
         val saldoC2 = deudasActivasC2.sumOf { it.montoRestante }.redondear2()
 
         assertEquals(-40.0, saldoC2, 0.001)

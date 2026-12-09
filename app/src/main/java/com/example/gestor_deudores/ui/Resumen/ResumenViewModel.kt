@@ -589,14 +589,18 @@ class ResumenViewModel(
         }
 
         // 2. Cálculo de Ingresos Cobrados (Suma de abonos reales)
-        val abonosEnPeriodo = deudasEnPeriodo.filter { it.tipo == "ABONO" }
+        val abonosEnPeriodo = deudasEnPeriodo.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.ABONO }
         val ingresosCobradosUsd = abonosEnPeriodo.sumOf { Math.abs(it.montoRestante) }.redondear2()
 
         // 3. Cálculo de Cuentas por Cobrar Pendientes en la calle
-        val cargosActivos = deudas.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
-        val todosLosCargos = deudas.filter { it.tipo == "CARGO" }
+        val cargosActivos = deudas.filter { 
+            it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.CARGO && 
+            it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && 
+            it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA 
+        }
+        val todosLosCargos = deudas.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.CARGO }
         val totalCargosUsd = cargosActivos.sumOf { it.montoInicial }.redondear2()
-        val totalAbonosHistoricosUsd = deudas.filter { it.tipo == "ABONO" }.sumOf { Math.abs(it.montoRestante) }.redondear2()
+        val totalAbonosHistoricosUsd = deudas.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.ABONO }.sumOf { Math.abs(it.montoRestante) }.redondear2()
         val porCobrarUsd = (totalCargosUsd - totalAbonosHistoricosUsd).coerceAtLeast(0.0).redondear2()
 
         // 4. Sumar Distribución de Abonos de distribucion_abonos o calcular fallback para abonos huérfanos sin distribución

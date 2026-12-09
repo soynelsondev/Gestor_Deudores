@@ -45,7 +45,7 @@ class ResumenVinculoCanceladoTest {
             fecha = "15/10/2024",
             rol = "CLIENTE",
             descripcion = "Pedido #10",
-            estado = "Cancelado",
+            estado = com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA,
             tipo = "CARGO"
         )
 

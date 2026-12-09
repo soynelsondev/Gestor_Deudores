@@ -57,7 +57,7 @@ interface DeudaDao {
     @Query("SELECT * FROM Tabla_Deuda WHERE idDeudor = :idDelDeudor")
     suspend fun obtenerDeudasPorDeudorSync(idDelDeudor: Int): List<Deuda>
 
-    @Query("SELECT SUM(montoRestante) FROM tabla_deuda WHERE idDeudor = :idDelDeudor AND estado != 'Cancelado'")
+    @Query("SELECT SUM(montoRestante) FROM tabla_deuda WHERE idDeudor = :idDelDeudor AND $FILTRO_ESTADO_VIGENTE")
     fun obtenerSumaDeudasPorDeudor(idDelDeudor: Int): Flow<Double?>
 
     @Query("SELECT DISTINCT tipoDeuda FROM Tabla_Deuda WHERE tipoDeuda != '' ORDER BY tipoDeuda ASC")

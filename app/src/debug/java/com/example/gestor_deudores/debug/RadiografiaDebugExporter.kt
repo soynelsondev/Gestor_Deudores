@@ -173,7 +173,11 @@ object RadiografiaDebugExporter {
 
         // 3. Totales calculados por cada uno de los 6 periodos de PeriodoFiltro
         val mapaTotalesPeriodos = mutableMapOf<String, DataBaselineTotalesPeriodo>()
-        val cargosActivos = deudas.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
+        val cargosActivos = deudas.filter { 
+            it.tipo == "CARGO" && 
+            it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && 
+            it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA 
+        }
 
         for (periodo in PeriodoFiltro.values()) {
             val (inicioMillis, finMillis) = calcularRangoMillis(periodo)
@@ -259,7 +263,10 @@ object RadiografiaDebugExporter {
         // 4. Exportar por cliente su saldo calculado y pestaña correspondiente
         val saldosYPestanasClientes = deudores.map { deudor ->
             val deudasCliente = deudas.filter { it.idDeudor == deudor.id }
-            val deudasActivas = deudasCliente.filter { it.estado != "Cancelado" }
+            val deudasActivas = deudasCliente.filter { 
+                it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && 
+                it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA 
+            }
             val saldo = deudasActivas.sumOf { it.montoRestante }.redondear2()
             val pestana = when {
                 deudor.archivado -> "ARCHIVADOS"
@@ -305,7 +312,11 @@ object RadiografiaDebugExporter {
         val distribuciones = db.distribucionAbonoDao().obtenerTodas().first()
 
         val abonos = deudas.filter { it.tipo == "ABONO" }.sortedByDescending { obtenerFechaMillisValida(it) }
-        val cargosActivos = deudas.filter { it.tipo == "CARGO" && it.estado != "Cancelado" }
+        val cargosActivos = deudas.filter { 
+            it.tipo == "CARGO" && 
+            it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && 
+            it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA 
+        }
         val todosLosCargos = deudas.filter { it.tipo == "CARGO" }
 
         val detallesVinculos = mutableListOf<DataDetalleVinculoAbono>()
