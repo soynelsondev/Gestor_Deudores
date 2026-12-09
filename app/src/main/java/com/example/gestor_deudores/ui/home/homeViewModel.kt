@@ -298,6 +298,18 @@ class HomeViewModel(
         viewModelScope.launch {
             val fechaActual = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
 
+            val pedidosCliente = if (pedidoDao != null) {
+                pedidoDao.obtenerPedidosConCliente().first()
+                    .filter { it.deudorId == deudor.id && it.estado.uppercase() != "CANCELADO" }
+                    .sortedBy { it.fechaCreacionMillis }
+            } else emptyList()
+
+            val pedidoAsignado = if (pedidoIdExplicit != null) {
+                pedidosCliente.find { it.id == pedidoIdExplicit }
+            } else if (pedidosCliente.isNotEmpty()) {
+                pedidosCliente.first()
+            } else null
+
             val nuevoAbono = Deuda(
                 idDeudor = deudor.id,
                 montoInicial = 0.0,
@@ -305,25 +317,16 @@ class HomeViewModel(
                 tipoDeuda = "Abono / Pago Parcial",
                 fecha = fechaActual,
                 fechaMillis = System.currentTimeMillis(),
-                tipo = "ABONO",
+                tipo = com.example.gestor_deudores.data.database.TipoMovimiento.ABONO,
                 descripcion = "Abono registrado desde la pantalla principal",
                 rol = "PAGO",
-                estado = "Activo"
+                estado = com.example.gestor_deudores.data.database.EstadoDeuda.ACTIVO,
+                pedidoId = pedidoAsignado?.id
             )
 
             val abonoId = dao2.agregarDeuda(nuevoAbono).toInt()
 
-            if (pedidoDao != null && distribucionAbonoDao != null) {
-                val pedidosCliente = pedidoDao.obtenerPedidosConCliente().first()
-                    .filter { it.deudorId == deudor.id && it.estado.uppercase() != "CANCELADO" }
-                    .sortedBy { it.fechaCreacionMillis }
-
-                val pedidoAsignado = if (pedidoIdExplicit != null) {
-                    pedidosCliente.find { it.id == pedidoIdExplicit }
-                } else if (pedidosCliente.isNotEmpty()) {
-                    pedidosCliente.first()
-                } else null
-
+            if (distribucionAbonoDao != null) {
                 if (pedidoAsignado != null) {
                     val prop = if (pedidoAsignado.totalUsd > 0.0) montoAbono / pedidoAsignado.totalUsd else 1.0
                     val mat = (pedidoAsignado.costoPiezaBaseUsd * prop).redondear2()

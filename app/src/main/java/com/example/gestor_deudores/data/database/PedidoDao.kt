@@ -95,12 +95,13 @@ abstract class PedidoDao {
             tipoDeuda = pedido.producto,
             fecha = fechaCreacionStr,
             fechaMillis = pedido.fechaCreacionMillis,
-            tipo = "CARGO",
+            tipo = TipoMovimiento.CARGO,
             numCuotas = numCuotas,
             frecuencia = frecuencia,
             rol = "CLIENTE",
             descripcion = "Pedido #${pedidoId}: ${pedido.producto} (x${pedido.cantidad})$infoCuotasText",
-            estado = "Pendiente"
+            estado = EstadoDeuda.PENDIENTE,
+            pedidoId = pedidoId.toInt()
         )
         deudaDao.agregarDeuda(cargoDeuda)
 
@@ -113,12 +114,13 @@ abstract class PedidoDao {
                 tipoDeuda = "Abono Inicial",
                 fecha = fechaCreacionStr,
                 fechaMillis = pedido.fechaCreacionMillis,
-                tipo = "ABONO",
+                tipo = TipoMovimiento.ABONO,
                 numCuotas = 1,
                 frecuencia = "MENSUAL",
                 rol = "PAGO",
                 descripcion = "Adelanto entregado al encargar Pedido #${pedidoId}",
-                estado = "Activo"
+                estado = EstadoDeuda.ACTIVO,
+                pedidoId = pedidoId.toInt()
             )
             val abonoId = deudaDao.agregarDeuda(abonoDeuda)
 
