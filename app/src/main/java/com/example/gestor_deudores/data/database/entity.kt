@@ -26,7 +26,10 @@ data class Deudor(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["idDeudor"])]
+    indices = [
+        Index(value = ["idDeudor"]),
+        Index(value = ["pedidoId"])
+    ]
 )
 data class Deuda(
     @PrimaryKey(autoGenerate = true)
@@ -42,7 +45,8 @@ data class Deuda(
     var tipo: String = TipoMovimiento.CARGO,
     var numCuotas: Int = 1,
     var frecuencia: String = "MENSUAL",
-    var fechaMillis: Long = 0L
+    var fechaMillis: Long = 0L,
+    var pedidoId: Int? = null
 )
 
 object TipoMovimiento {

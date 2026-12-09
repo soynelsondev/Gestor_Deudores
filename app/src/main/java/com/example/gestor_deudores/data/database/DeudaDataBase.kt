@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CategoriaGasto::class, Gasto::class, Retiro::class, MovimientoCuenta::class,
         CierreCaja::class, PedidoCostoLinea::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = true
 )
 abstract class DeudaDataBase : RoomDatabase() {
@@ -735,6 +735,96 @@ abstract class DeudaDataBase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Agregar la columna pedidoId (nullable)
+                db.execSQL("ALTER TABLE Tabla_Deuda ADD COLUMN pedidoId INTEGER DEFAULT NULL")
+                
+                // 2. Crear el índice
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_Tabla_Deuda_pedidoId` ON `Tabla_Deuda` (`pedidoId`)")
+
+                // 3. Obtener la lista de pedidos en memoria
+                val pedidos = mutableListOf<Map<String, Any?>>()
+                db.query("SELECT id, deudorId, totalUsd FROM pedidos").use { cursor ->
+                    val colId = cursor.getColumnIndexOrThrow("id")
+                    val colDeudorId = cursor.getColumnIndexOrThrow("deudorId")
+                    val colTotalUsd = cursor.getColumnIndexOrThrow("totalUsd")
+                    while (cursor.moveToNext()) {
+                        pedidos.add(
+                            mapOf(
+                                "id" to cursor.getInt(colId),
+                                "deudorId" to cursor.getInt(colDeudorId),
+                                "totalUsd" to cursor.getDouble(colTotalUsd)
+                            )
+                        )
+                    }
+                }
+
+                // 4. Obtener distribucion_abonos en memoria
+                val abonosToPedido = mutableMapOf<Int, Int>()
+                db.query("SELECT abonoId, pedidoId FROM distribucion_abonos WHERE pedidoId IS NOT NULL").use { cursor ->
+                    val colAbonoId = cursor.getColumnIndexOrThrow("abonoId")
+                    val colPedidoId = cursor.getColumnIndexOrThrow("pedidoId")
+                    while (cursor.moveToNext()) {
+                        abonosToPedido[cursor.getInt(colAbonoId)] = cursor.getInt(colPedidoId)
+                    }
+                }
+
+                // 5. Recorrer Tabla_Deuda y hacer updates
+                var casosAmbiguos = 0
+                db.query("SELECT id, idDeudor, tipo, descripcion, montoInicial FROM Tabla_Deuda").use { cursor ->
+                    val colId = cursor.getColumnIndexOrThrow("id")
+                    val colIdDeudor = cursor.getColumnIndexOrThrow("idDeudor")
+                    val colTipo = cursor.getColumnIndexOrThrow("tipo")
+                    val colDescripcion = cursor.getColumnIndexOrThrow("descripcion")
+                    val colMontoInicial = cursor.getColumnIndexOrThrow("montoInicial")
+
+                    while (cursor.moveToNext()) {
+                        val deudaId = cursor.getInt(colId)
+                        val idDeudor = cursor.getInt(colIdDeudor)
+                        val tipo = cursor.getString(colTipo)
+                        val desc = cursor.getString(colDescripcion) ?: ""
+                        val montoInicial = cursor.getDouble(colMontoInicial)
+                        
+                        var pedidoIdAsignado: Int? = null
+
+                        if (tipo == "CARGO") {
+                            // Regla 1: Texto exacto "Pedido #N"
+                            val regex = Regex("""Pedido #(\d+)""")
+                            val match = regex.find(desc)
+                            if (match != null) {
+                                val extractedId = match.groupValues[1].toIntOrNull()
+                                // Verificar si el pedido extraído pertenece al deudor actual
+                                val isValid = pedidos.any { it["id"] as Int == extractedId && it["deudorId"] as Int == idDeudor }
+                                if (isValid) {
+                                    pedidoIdAsignado = extractedId
+                                }
+                            }
+
+                            // Regla 2: Coincidencia única de idDeudor y monto = totalUsd
+                            if (pedidoIdAsignado == null) {
+                                val coincidencias = pedidos.filter { 
+                                    it["deudorId"] as Int == idDeudor && Math.abs((it["totalUsd"] as Double) - montoInicial) < 0.005 
+                                }
+                                if (coincidencias.size == 1) {
+                                    pedidoIdAsignado = coincidencias[0]["id"] as Int
+                                } else if (coincidencias.size > 1) {
+                                    casosAmbiguos++
+                                }
+                            }
+                        } else if (tipo == "ABONO") {
+                            pedidoIdAsignado = abonosToPedido[deudaId]
+                        }
+
+                        if (pedidoIdAsignado != null) {
+                            db.execSQL("UPDATE Tabla_Deuda SET pedidoId = $pedidoIdAsignado WHERE id = $deudaId")
+                        }
+                    }
+                }
+                android.util.Log.d("MIGRATION_34_35", "Migración completada. Casos ambiguos dejados en NULL: $casosAmbiguos")
+            }
+        }
+
         fun getDatabase(context: Context): DeudaDataBase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -751,7 +841,7 @@ abstract class DeudaDataBase : RoomDatabase() {
                         MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25,
                         MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
                         MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33,
-                        MIGRATION_33_34
+                        MIGRATION_33_34, MIGRATION_34_35
                     )
                     .build()
 
