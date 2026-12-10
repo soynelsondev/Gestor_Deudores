@@ -48,6 +48,26 @@ sealed class ResultadoEliminacionDeudor {
     ) : ResultadoEliminacionDeudor()
 }
 
+data class FilaCargaRapida(
+    val nombre: String,
+    val apellido: String = "",
+    val cedula: String = "",
+    val telf: String = "",
+    val montoPendienteUsd: Double,
+    val fechaOriginalStr: String = ""
+)
+
+data class DuplicadoCoincidencia(
+    val filaInput: FilaCargaRapida,
+    val deudorExistente: Deudor
+)
+
+sealed class ResultadoCargaRapida {
+    data class Exito(val creadosCount: Int, val asociadosCount: Int) : ResultadoCargaRapida()
+    data class DuplicadosDetectados(val coincidencias: List<DuplicadoCoincidencia>) : ResultadoCargaRapida()
+    data class Error(val mensaje: String) : ResultadoCargaRapida()
+}
+
 class HomeViewModel(
     private val dao: DeudorDao,
     private val dao2: DeudaDao,
@@ -202,6 +222,96 @@ class HomeViewModel(
             }
         }
     }
+
+    fun procesarCargaRapida(
+        filas: List<FilaCargaRapida>,
+        permitirAsociarExistente: Boolean = false,
+        onResultado: (ResultadoCargaRapida) -> Unit
+    ) {
+        viewModelScope.launch {
+            if (filas.isEmpty()) {
+                onResultado(ResultadoCargaRapida.Error("La lista de clientes está vacía"))
+                return@launch
+            }
+
+            val deudoresActuales = dao.obtenerDeudores().first()
+            val coincidencias = mutableListOf<DuplicadoCoincidencia>()
+
+            if (!permitirAsociarExistente) {
+                for (fila in filas) {
+                    val coincide = deudoresActuales.find { d ->
+                        (d.telf.isNotBlank() && d.telf == fila.telf) ||
+                        (d.cedula.isNotBlank() && d.cedula == fila.cedula) ||
+                        ("${d.nombre} ${d.apellido}".lowercase().trim() == "${fila.nombre} ${fila.apellido}".lowercase().trim())
+                    }
+                    if (coincide != null) {
+                        coincidencias.add(DuplicadoCoincidencia(fila, coincide))
+                    }
+                }
+
+                if (coincidencias.isNotEmpty()) {
+                    onResultado(ResultadoCargaRapida.DuplicadosDetectados(coincidencias))
+                    return@launch
+                }
+            }
+
+            var creados = 0
+            var asociados = 0
+
+            val formatoFecha = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+            val fechaHoyStr = formatoFecha.format(Date())
+
+            for (fila in filas) {
+                val deudorExistente = deudoresActuales.find { d ->
+                    (d.telf.isNotBlank() && d.telf == fila.telf) ||
+                    (d.cedula.isNotBlank() && d.cedula == fila.cedula) ||
+                    ("${d.nombre} ${d.apellido}".lowercase().trim() == "${fila.nombre} ${fila.apellido}".lowercase().trim())
+                }
+
+                val deudorIdTarget: Int
+                if (deudorExistente != null && permitirAsociarExistente) {
+                    deudorIdTarget = deudorExistente.id
+                    asociados++
+                } else {
+                    val nuevoDeudor = Deudor(
+                        nombre = fila.nombre.ifBlank { "Cliente" },
+                        apellido = fila.apellido,
+                        cedula = fila.cedula,
+                        telf = fila.telf,
+                        archivado = false
+                    )
+                    deudorIdTarget = dao.agregarDeudor(nuevoDeudor).toInt()
+                    creados++
+                }
+
+                val fechaUso = fila.fechaOriginalStr.ifBlank { fechaHoyStr }
+                val fechaMillisUso = try {
+                    formatoFecha.parse(fechaUso)?.time ?: System.currentTimeMillis()
+                } catch (e: Exception) {
+                    System.currentTimeMillis()
+                }
+
+                val nuevaDeudaAnterior = Deuda(
+                    idDeudor = deudorIdTarget,
+                    montoInicial = fila.montoPendienteUsd,
+                    montoRestante = fila.montoPendienteUsd,
+                    tipoDeuda = "Cuenta Anterior / Cuaderno",
+                    fecha = fechaUso,
+                    fechaMillis = fechaMillisUso,
+                    tipo = com.example.gestor_deudores.data.database.TipoMovimiento.CARGO,
+                    numCuotas = 1,
+                    frecuencia = "MENSUAL",
+                    rol = "CLIENTE",
+                    descripcion = "Carga inicial rápida desde libreta/cuaderno",
+                    estado = com.example.gestor_deudores.data.database.EstadoDeuda.PENDIENTE,
+                    origenCuenta = com.example.gestor_deudores.data.database.OrigenCuenta.CARTERA_ANTERIOR
+                )
+                dao2.agregarDeuda(nuevaDeudaAnterior)
+            }
+
+            onResultado(ResultadoCargaRapida.Exito(creados, asociados))
+        }
+    }
     
     // --- NUEVO: Obtener el historial completo de UNA sola persona ---
     fun obtenerHistorialDeudor(idDeudor: Int) = dao2.obtenerDeudasPorDeudor(idDeudor)
@@ -294,7 +404,12 @@ class HomeViewModel(
         _pestañaActual.value = nuevaPestaña
     }
 
-    fun registrarAbono(deudor: Deudor, montoAbono: Double, pedidoIdExplicit: Int? = null) {
+    fun registrarAbono(
+        deudor: Deudor,
+        montoAbono: Double,
+        tipoAbonoExplicit: String? = null,
+        pedidoIdExplicit: Int? = null
+    ) {
         viewModelScope.launch {
             val fechaActual = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
 
@@ -304,10 +419,14 @@ class HomeViewModel(
                     .sortedBy { it.fechaCreacionMillis }
             } else emptyList()
 
-            val pedidoAsignado = if (pedidoIdExplicit != null) {
-                pedidosCliente.find { it.id == pedidoIdExplicit }
-            } else if (pedidosCliente.isNotEmpty()) {
-                pedidosCliente.first()
+            val tipoFinal = tipoAbonoExplicit ?: if (pedidosCliente.isNotEmpty()) "VENTA_PEDIDO" else "COBRO_MANUAL"
+
+            val pedidoAsignado = if (tipoFinal == "VENTA_PEDIDO") {
+                if (pedidoIdExplicit != null) {
+                    pedidosCliente.find { it.id == pedidoIdExplicit }
+                } else if (pedidosCliente.isNotEmpty()) {
+                    pedidosCliente.first()
+                } else null
             } else null
 
             val nuevoAbono = Deuda(
@@ -327,7 +446,7 @@ class HomeViewModel(
             val abonoId = dao2.agregarDeuda(nuevoAbono).toInt()
 
             if (distribucionAbonoDao != null) {
-                if (pedidoAsignado != null) {
+                if (tipoFinal == "VENTA_PEDIDO" && pedidoAsignado != null) {
                     val prop = if (pedidoAsignado.totalUsd > 0.0) montoAbono / pedidoAsignado.totalUsd else 1.0
                     val mat = (pedidoAsignado.costoPiezaBaseUsd * prop).redondear2()
                     val trans = (pedidoAsignado.costoPasajeUsd * prop).redondear2()
@@ -345,6 +464,36 @@ class HomeViewModel(
                         miPago = 0.0,
                         ganancia = gan,
                         origen = "EXACTO",
+                        fechaMillis = System.currentTimeMillis()
+                    )
+                    distribucionAbonoDao.agregarDistribucion(distribucion)
+                } else if (tipoFinal == "NO_AFECTA") {
+                    val distribucion = DistribucionAbono(
+                        abonoId = abonoId,
+                        pedidoId = null,
+                        tipoAbono = "NO_AFECTA",
+                        montoUsd = montoAbono,
+                        material = 0.0,
+                        transporte = 0.0,
+                        insumos = 0.0,
+                        miPago = 0.0,
+                        ganancia = 0.0,
+                        origen = "EXACTO",
+                        fechaMillis = System.currentTimeMillis()
+                    )
+                    distribucionAbonoDao.agregarDistribucion(distribucion)
+                } else {
+                    val distribucion = DistribucionAbono(
+                        abonoId = abonoId,
+                        pedidoId = null,
+                        tipoAbono = "COBRO_MANUAL",
+                        montoUsd = montoAbono,
+                        material = 0.0,
+                        transporte = 0.0,
+                        insumos = 0.0,
+                        miPago = 0.0,
+                        ganancia = 0.0,
+                        origen = "SIN_REPARTO",
                         fechaMillis = System.currentTimeMillis()
                     )
                     distribucionAbonoDao.agregarDistribucion(distribucion)

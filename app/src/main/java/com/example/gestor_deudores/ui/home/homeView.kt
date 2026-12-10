@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -148,6 +149,9 @@ fun homePrincipal(
     var mostrarConfirmacionImportar by remember { mutableStateOf(false) }
     var mostrarRestaurarAutorespaldo by remember { mutableStateOf(false) }
     var mostrarBorrarDatosPrueba by remember { mutableStateOf(false) }
+    var mostrarDialogoCargaRapida by remember { mutableStateOf(false) }
+    var coincidenciasDuplicados by remember { mutableStateOf<List<DuplicadoCoincidencia>?>(null) }
+    var filasCargaRapidaPendientes by remember { mutableStateOf<List<FilaCargaRapida>?>(null) }
     val fechaHoyStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
     val launcherExportar = rememberLauncherForActivityResult(
@@ -218,8 +222,8 @@ fun homePrincipal(
                 mostrarDialogoAbono = false // Apagamos el interruptor
                 deudorSeleccionado = null
             },
-            onConfirmar = { monto ->
-                viewModel.registrarAbono(deudorSeleccionado!!, monto)
+            onConfirmar = { monto, tipoAbono ->
+                viewModel.registrarAbono(deudorSeleccionado!!, monto, tipoAbono)
                 mostrarDialogoAbono = false
                 deudorSeleccionado = null
             }
@@ -390,6 +394,69 @@ fun homePrincipal(
         )
     }
 
+    if (mostrarDialogoCargaRapida) {
+        DialogoCargaRapida(
+            onDismiss = { mostrarDialogoCargaRapida = false },
+            onProcesar = { filas, permitirAsociar ->
+                filasCargaRapidaPendientes = filas
+                viewModel.procesarCargaRapida(filas, permitirAsociar) { resultado ->
+                    when (resultado) {
+                        is ResultadoCargaRapida.Exito -> {
+                            mostrarDialogoCargaRapida = false
+                            filasCargaRapidaPendientes = null
+                            coincidenciasDuplicados = null
+                            Toast.makeText(context, "Carga rápida exitosa: ${resultado.creadosCount} creado(s), ${resultado.asociadosCount} asociado(s)", Toast.LENGTH_LONG).show()
+                        }
+                        is ResultadoCargaRapida.DuplicadosDetectados -> {
+                            coincidenciasDuplicados = resultado.coincidencias
+                        }
+                        is ResultadoCargaRapida.Error -> {
+                            Toast.makeText(context, resultado.mensaje, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    if (coincidenciasDuplicados != null && filasCargaRapidaPendientes != null) {
+        val count = coincidenciasDuplicados!!.size
+        val nombresEj = coincidenciasDuplicados!!.take(3).joinToString(", ") { it.filaInput.nombre }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { coincidenciasDuplicados = null },
+            title = { androidx.compose.material3.Text("Clientes existentes detectados", fontWeight = FontWeight.Bold, color = fondo2) },
+            text = {
+                androidx.compose.material3.Text(
+                    "Se encontraron $count cliente(s) que ya existen en tu agenda ($nombresEj...).\n\n¿Deseas asociar las deudas a esos clientes existentes o cancelar?",
+                    color = Color.Black
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val filas = filasCargaRapidaPendientes!!
+                        viewModel.procesarCargaRapida(filas, permitirAsociarExistente = true) { res ->
+                            if (res is ResultadoCargaRapida.Exito) {
+                                mostrarDialogoCargaRapida = false
+                                filasCargaRapidaPendientes = null
+                                coincidenciasDuplicados = null
+                                Toast.makeText(context, "Carga rápida completada", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = estados)
+                ) {
+                    androidx.compose.material3.Text("Asociar a Clientes Existentes", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { coincidenciasDuplicados = null }) {
+                    androidx.compose.material3.Text("Cancelar", color = Color.Gray)
+                }
+            }
+        )
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -442,6 +509,21 @@ fun homePrincipal(
                     fontWeight = FontWeight.Bold,
                     color = Color.Gray,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+
+                // Opción: Carga Rápida de Clientes
+                NavigationDrawerItem(
+                    label = { Text("Carga Rápida de Clientes", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = estados) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        mostrarDialogoCargaRapida = true
+                    },
+                    icon = { Text("⚡", fontSize = 18.sp) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = Color.Transparent
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp)
                 )
 
                 // Opción 1: Crear copia de seguridad
@@ -1226,12 +1308,13 @@ fun DialogoAbono(
     deudaMaximaUsd: Double,
     monedaVista: String,
     tasaBCV: Double,
-    onDismiss: () -> Unit, // Cuando toca fuera de la caja o cancela
-    onConfirmar: (Double) -> Unit // Cuando le da a guardar pasamos el monto en USD
+    onDismiss: () -> Unit,
+    onConfirmar: (Double, String) -> Unit // (montoUsd, tipoAbono)
 ) {
     var monedaAbono by remember { mutableStateOf(if (tasaBCV > 0 && monedaVista == "VES") "VES" else "USD") }
     var montoAbonoTexto by remember { mutableStateOf("") }
     var mensajeError by remember { mutableStateOf("") }
+    var tipoAbonoSeleccionado by remember { mutableStateOf("VENTA_PEDIDO") } // VENTA_PEDIDO, COBRO_MANUAL, NO_AFECTA
 
     val limiteMaximo = if (monedaAbono == "VES" && tasaBCV > 0) deudaMaximaUsd * tasaBCV else deudaMaximaUsd
 
@@ -1263,6 +1346,49 @@ fun DialogoAbono(
                 Text(text = "Deuda actual: $limiteFormateado", color = Color.Gray, fontSize = 14.sp)
 
                 Spacer(modifier = Modifier.height(12.dp))
+
+                // Selector de Destino del Pago
+                Text(text = "Destino del abono:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (tipoAbonoSeleccionado == "VENTA_PEDIDO") estados else fondo_claro)
+                            .clickable { tipoAbonoSeleccionado = "VENTA_PEDIDO" }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Pedido", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (tipoAbonoSeleccionado == "VENTA_PEDIDO") Color.White else Color.DarkGray)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (tipoAbonoSeleccionado == "COBRO_MANUAL") estados else fondo_claro)
+                            .clickable { tipoAbonoSeleccionado = "COBRO_MANUAL" }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Anterior", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (tipoAbonoSeleccionado == "COBRO_MANUAL") Color.White else Color.DarkGray)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (tipoAbonoSeleccionado == "NO_AFECTA") estados else fondo_claro)
+                            .clickable { tipoAbonoSeleccionado = "NO_AFECTA" }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Personal", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (tipoAbonoSeleccionado == "NO_AFECTA") Color.White else Color.DarkGray)
+                    }
+                }
 
                 // Selector de moneda de abono (USD / VES) si hay tasa activa
                 if (tasaBCV > 0) {
@@ -1359,7 +1485,7 @@ fun DialogoAbono(
                                 } else {
                                     montoLimpio
                                 }
-                                onConfirmar(montoUsdFinal)
+                                onConfirmar(montoUsdFinal, tipoAbonoSeleccionado)
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = fondo2)
@@ -1732,6 +1858,167 @@ fun DialogoGestionBibliotecaInsumos(
 
                 TextButton(onClick = { onDismiss() }, modifier = Modifier.align(Alignment.End)) {
                     Text("Cerrar", color = Color.Gray)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DialogoCargaRapida(
+    onDismiss: () -> Unit,
+    onProcesar: (List<FilaCargaRapida>, Boolean) -> Unit
+) {
+    var filasState by remember {
+        mutableStateOf(
+            listOf(
+                FilaCargaRapida(nombre = "", telf = "", montoPendienteUsd = 0.0)
+            )
+        )
+    }
+    var mensajeError by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = fondo)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "⚡ Carga Rápida de Clientes",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = fondo2
+                )
+                Text(
+                    text = "Carga cuentas del cuaderno o Excel en lote",
+                    fontSize = 12.sp,
+                    color = Color.Gray
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filasState.size) { index ->
+                        val fila = filasState[index]
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = fondo_claro)
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = fila.nombre,
+                                        onValueChange = { nuevoNom ->
+                                            filasState = filasState.toMutableList().also {
+                                                it[index] = it[index].copy(nombre = nuevoNom)
+                                            }
+                                        },
+                                        label = { Text("Nombre", fontSize = 10.sp) },
+                                        modifier = Modifier.weight(1.2f),
+                                        singleLine = true
+                                    )
+
+                                    OutlinedTextField(
+                                        value = if (fila.montoPendienteUsd > 0) fila.montoPendienteUsd.toString() else "",
+                                        onValueChange = { nuevoMontoStr ->
+                                            val montoDouble = nuevoMontoStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                                            filasState = filasState.toMutableList().also {
+                                                it[index] = it[index].copy(montoPendienteUsd = montoDouble)
+                                            }
+                                        },
+                                        label = { Text("Monto $", fontSize = 10.sp) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier.weight(0.8f),
+                                        singleLine = true
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = fila.telf,
+                                        onValueChange = { nuevoTelf ->
+                                            filasState = filasState.toMutableList().also {
+                                                it[index] = it[index].copy(telf = nuevoTelf)
+                                            }
+                                        },
+                                        label = { Text("Teléfono (Opcional)", fontSize = 10.sp) },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true
+                                    )
+
+                                    IconButton(
+                                        onClick = {
+                                            if (filasState.size > 1) {
+                                                filasState = filasState.toMutableList().also { it.removeAt(index) }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Quitar", tint = Color.Red, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                TextButton(
+                    onClick = {
+                        filasState = filasState + FilaCargaRapida(nombre = "", telf = "", montoPendienteUsd = 0.0)
+                    }
+                ) {
+                    Text("+ Agregar otra fila", color = estados, fontWeight = FontWeight.Bold)
+                }
+
+                if (mensajeError.isNotBlank()) {
+                    Text(text = mensajeError, color = Color.Red, fontSize = 12.sp)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancelar", color = Color.Gray)
+                    }
+
+                    Button(
+                        onClick = {
+                            val filasValidas = filasState.filter { it.nombre.isNotBlank() && it.montoPendienteUsd > 0.0 }
+                            if (filasValidas.isEmpty()) {
+                                mensajeError = "Ingresa al menos un cliente con nombre y monto > 0"
+                            } else {
+                                mensajeError = ""
+                                onProcesar(filasValidas, false)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = fondo2)
+                    ) {
+                        Text("Procesar Carga", color = Color.White)
+                    }
                 }
             }
         }

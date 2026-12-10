@@ -113,6 +113,7 @@ data class ResumenUiState(
     
     // Métricas de Fase 2 (Sobres, Gastos del Taller, Ganancia Libre vs Neta, Retiros)
     val gananciaLibreUsd: Double = 0.0,
+    val sinRepartirUsd: Double = 0.0,
     val gastosTallerUsd: Double = 0.0,
     val comprasInsumosUsd: Double = 0.0,
     val disponibleParaRetirarUsd: Double = 0.0,
@@ -588,8 +589,12 @@ class ResumenViewModel(
             fechaValida in inicioMillis..finMillis
         }
 
-        // 2. Cálculo de Ingresos Cobrados (Suma de abonos reales netos de devoluciones)
-        val abonosEnPeriodo = deudasEnPeriodo.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.ABONO }
+        // 2. Cálculo de Ingresos Cobrados (Suma de abonos reales netos de devoluciones, excluyendo abonos personales NO_AFECTA)
+        val abonosEnPeriodo = deudasEnPeriodo.filter { deuda ->
+            if (deuda.tipo != com.example.gestor_deudores.data.database.TipoMovimiento.ABONO) return@filter false
+            val dist = dbData.distribuciones.find { it.abonoId == deuda.id }
+            dist?.tipoAbono != "NO_AFECTA"
+        }
         val devolucionesEnPeriodo = deudasEnPeriodo.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION }
         
         val totalAbonosPuros = abonosEnPeriodo.sumOf { Math.abs(it.montoRestante) }.redondear2()
@@ -616,6 +621,7 @@ class ResumenViewModel(
         var asignadoInsumosUsd = 0.0
         var asignadoMiPagoUsd = 0.0
         var gananciaLibreUsd = 0.0
+        var sinRepartirUsd = 0.0
 
         val todosLosMovimientosDineroEnPeriodo = mutableListOf<Deuda>()
         todosLosMovimientosDineroEnPeriodo.addAll(abonosEnPeriodo)
@@ -627,7 +633,10 @@ class ResumenViewModel(
             val montoAbono = if (esDevolucion) -montoAbonoBase else montoAbonoBase
             val distExistente = dbData.distribuciones.find { it.abonoId == abono.id }
 
-            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.tipoAbono == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION || distExistente.origen == "EXACTO" || distExistente.origen == "REVERSO")) {
+            if (distExistente != null && (distExistente.origen == "SIN_REPARTO" || distExistente.tipoAbono == "COBRO_MANUAL")) {
+                // Cobros manuales / cuentas anteriores sin reparto
+                sinRepartirUsd += montoAbono
+            } else if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.tipoAbono == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION || distExistente.origen == "EXACTO" || distExistente.origen == "REVERSO")) {
                 // Abonos especiales, editados manualmente, devoluciones o guardados exactos
                 asignadoMaterialUsd += distExistente.material
                 asignadoTransporteUsd += distExistente.transporte
@@ -747,7 +756,7 @@ class ResumenViewModel(
         val fondoTintasPapel = disponibleInsumosUsd
         val fondoGanancia = gananciaNetaUsd
 
-        val fondosInsumos = listOf(
+        val fondosInsumosLista = mutableListOf(
             FondoInsumoItem(
                 id = "textil",
                 nombre = "Material Base (Sublimación, Rígidos, etc.)",
@@ -770,17 +779,32 @@ class ResumenViewModel(
                 montoUsd = fondoTintasPapel,
                 porcentajeDelTotal = (fondoTintasPapel / totalFondos * 100).toFloat(),
                 icono = "🖨️",
-                colorHex = "#9C27B0"
+                colorHex = "#FF9800"
             ),
             FondoInsumoItem(
                 id = "ganancia",
                 nombre = "Ganancia Neta Libre",
                 montoUsd = fondoGanancia,
                 porcentajeDelTotal = (fondoGanancia / totalFondos * 100).toFloat(),
-                icono = "💎",
-                colorHex = "#E91E63"
+                icono = "💰",
+                colorHex = "#9C27B0"
             )
         )
+
+        if (sinRepartirUsd > 0.0) {
+            fondosInsumosLista.add(
+                FondoInsumoItem(
+                    id = "sin_repartir",
+                    nombre = "Sin repartir (cuentas anteriores)",
+                    montoUsd = sinRepartirUsd,
+                    porcentajeDelTotal = (sinRepartirUsd / totalFondos * 100).toFloat(),
+                    icono = "📖",
+                    colorHex = "#9E9E9E"
+                )
+            )
+        }
+
+        val fondosInsumos = fondosInsumosLista
 
         // 6. Radiografía de Abonos Recibidos (Opción 0: CONSOLIDADO TOTAL DE TODOS LOS CLIENTES)
         val listaAbonosDesglose = mutableListOf<DesglosePagoIndividual>()
@@ -1060,6 +1084,7 @@ class ResumenViewModel(
             fondoReposicionUsd = fondoReposicionTotalUsd,
             gananciaNetaUsd = gananciaNetaUsd,
             gananciaLibreUsd = gananciaLibreUsd,
+            sinRepartirUsd = sinRepartirUsd,
             gastosTallerUsd = gastosTallerUsd,
             comprasInsumosUsd = comprasInsumosTotalUsd,
             disponibleParaRetirarUsd = disponibleParaRetirarUsd,
