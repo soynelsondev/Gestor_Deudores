@@ -205,7 +205,7 @@ class RDeudaViewModel(private val deudaDao: DeudaDao): ViewModel(){
                     deudaDao.actualizarDeuda(deudaEditada)
                 }
             } else {
-                // MODO CREACIÓN
+                // MODO CREACIÓN (Registro desde formulario asume Cuenta Anterior de Cartera o Otros, sin abono inicial y sin pedidos)
                 val nuevaDeuda = Deuda(
                     idDeudor = estado.idDeudor,
                     montoInicial = monto_Double,
@@ -213,31 +213,15 @@ class RDeudaViewModel(private val deudaDao: DeudaDao): ViewModel(){
                     tipoDeuda = estado.tipoDeuda,
                     fecha = estado.fecha,
                     fechaMillis = fechaEnMilisegundos,
-                    tipo = "CARGO",
+                    tipo = com.example.gestor_deudores.data.database.TipoMovimiento.CARGO,
                     numCuotas = numCuotas,
                     frecuencia = estado.frecuenciaPago,
                     rol = estado.rol,
                     descripcion = descripcionFinal,
-                    estado = "Pendiente"
+                    estado = com.example.gestor_deudores.data.database.EstadoDeuda.PENDIENTE,
+                    origenCuenta = com.example.gestor_deudores.data.database.OrigenCuenta.CARTERA_ANTERIOR
                 )
                 deudaDao.agregarDeuda(nuevaDeuda)
-
-                if (abono_Double > 0.0) {
-                    val reciboAdelanto = Deuda(
-                        idDeudor = estado.idDeudor,
-                        montoInicial = 0.0,
-                        montoRestante = -abono_Double,
-                        tipoDeuda = "Abono Inicial",
-                        fecha = estado.fecha,
-                        fechaMillis = fechaEnMilisegundos,
-                        tipo = "ABONO",
-                        numCuotas = 1,
-                        rol = "PAGO",
-                        descripcion = "Adelanto entregado al registrar el pedido",
-                        estado = "Activo"
-                    )
-                    deudaDao.agregarDeuda(reciboAdelanto)
-                }
             }
 
             _uiState.update { it.copy(guardadoExitoso = true) }
@@ -247,5 +231,4 @@ class RDeudaViewModel(private val deudaDao: DeudaDao): ViewModel(){
     fun reiniciarEstadoGuardado() {
         _uiState.value = R_DeudaEstado()
     }
-
 }

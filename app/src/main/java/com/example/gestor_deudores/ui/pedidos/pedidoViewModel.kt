@@ -304,69 +304,18 @@ class PedidoViewModel(
 
     fun cancelarPedidoConDecisionAbono(
         pedidoConCliente: PedidoConCliente,
-        devolverAbono: Boolean,
+        devolverMontoUsd: Double,
         notaCancelacion: String,
         onExito: () -> Unit
     ) {
         viewModelScope.launch {
-            val pedidoEditado = Pedido(
-                id = pedidoConCliente.id,
-                deudorId = pedidoConCliente.deudorId,
-                producto = pedidoConCliente.producto,
-                cantidad = pedidoConCliente.cantidad,
-                precioUnitarioUsd = pedidoConCliente.precioUnitarioUsd,
-                totalUsd = pedidoConCliente.totalUsd,
-                fechaCreacionMillis = pedidoConCliente.fechaCreacionMillis,
-                fechaEntregaMillis = pedidoConCliente.fechaEntregaMillis,
-                estado = "CANCELADO",
-                notas = pedidoConCliente.notas + "\n--- CANCELADO: $notaCancelacion",
-                costoPiezaBaseUsd = pedidoConCliente.costoPiezaBaseUsd,
-                costoPasajeUsd = pedidoConCliente.costoPasajeUsd,
-                costoInsumosUsd = pedidoConCliente.costoInsumosUsd,
-                nombrePiezaBase = pedidoConCliente.nombrePiezaBase,
-                costoEnvio = pedidoConCliente.costoEnvio,
-                descuento = pedidoConCliente.descuento,
-                costoDiseno = pedidoConCliente.costoDiseno,
-                tipoEntrega = pedidoConCliente.tipoEntrega,
-                direccionEntrega = pedidoConCliente.direccionEntrega,
-                urgente = pedidoConCliente.urgente,
-                estadoDiseno = pedidoConCliente.estadoDiseno,
-                esBorrador = pedidoConCliente.esBorrador
+            pedidoDao.anularPedido(
+                pedidoId = pedidoConCliente.id,
+                devolverMontoUsd = devolverMontoUsd,
+                notaCancelacion = notaCancelacion,
+                deudaDao = deudaDao,
+                distribucionAbonoDao = distribucionAbonoDao
             )
-            pedidoDao.actualizarPedido(pedidoEditado)
-
-            // Cancelamos también el CARGO en Tabla_Deuda para que la deuda desaparezca de 'Mis Cobros'
-            val deudasCliente = deudaDao.obtenerDeudasPorDeudorSync(pedidoConCliente.deudorId)
-            val cargoAsociado = deudasCliente.find {
-                it.tipo == TipoMovimiento.CARGO && (
-                    it.descripcion.contains("Pedido #${pedidoConCliente.id}") ||
-                    it.tipoDeuda.contains("Pedido #${pedidoConCliente.id}")
-                )
-            }
-            if (cargoAsociado != null) {
-                deudaDao.actualizarDeuda(cargoAsociado.copy(estado = EstadoDeuda.ANULADA))
-            }
-
-            if (devolverAbono) {
-                val formatoFecha = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
-                val fechaStr = formatoFecha.format(java.util.Date())
-                val reembolsoDeuda = Deuda(
-                    idDeudor = pedidoConCliente.deudorId,
-                    montoInicial = 0.0,
-                    montoRestante = 0.0,
-                    tipoDeuda = "Devolución Abono",
-                    fecha = fechaStr,
-                    fechaMillis = System.currentTimeMillis(),
-                    tipo = TipoMovimiento.ABONO,
-                    numCuotas = 1,
-                    frecuencia = "MENSUAL",
-                    rol = "PAGO",
-                    descripcion = "Devolución de abono por cancelación de Pedido #${pedidoConCliente.id}",
-                    estado = EstadoDeuda.ANULADA
-                )
-                deudaDao.agregarDeuda(reembolsoDeuda)
-            }
-
             onExito()
         }
     }

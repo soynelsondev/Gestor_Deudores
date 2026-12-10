@@ -46,8 +46,16 @@ data class Deuda(
     var numCuotas: Int = 1,
     var frecuencia: String = "MENSUAL",
     var fechaMillis: Long = 0L,
-    var pedidoId: Int? = null
+    var pedidoId: Int? = null,
+    var origenCuenta: String = OrigenCuenta.SIN_CLASIFICAR
 )
+
+object OrigenCuenta {
+    const val PEDIDO = "PEDIDO"
+    const val CARTERA_ANTERIOR = "CARTERA_ANTERIOR"
+    const val OTRO = "OTRO"
+    const val SIN_CLASIFICAR = "SIN_CLASIFICAR"
+}
 
 object TipoMovimiento {
     const val CARGO = "CARGO"

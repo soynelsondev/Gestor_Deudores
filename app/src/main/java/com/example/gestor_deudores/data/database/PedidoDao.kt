@@ -267,4 +267,117 @@ abstract class PedidoDao {
 
         return pedidoId
     }
+
+    @Transaction
+    open suspend fun anularPedido(
+        pedidoId: Int,
+        devolverMontoUsd: Double,
+        notaCancelacion: String,
+        deudaDao: DeudaDao,
+        distribucionAbonoDao: DistribucionAbonoDao
+    ): Boolean {
+        val pedido = obtenerPedidoPorId(pedidoId) ?: return false
+        if (pedido.estado == "CANCELADO") return false
+
+        // 1. Pedido -> CANCELADO
+        val nuevoEstado = "CANCELADO"
+        val nuevaNota = pedido.notas + "\n--- CANCELADO: $notaCancelacion"
+        actualizarPedido(pedido.copy(estado = nuevoEstado, notas = nuevaNota))
+
+        // 2. Identificar cargo y abonos (por ID o heurística)
+        val deudasCliente = deudaDao.obtenerDeudasPorDeudorSync(pedido.deudorId)
+        val deudasDelPedido = mutableListOf<Deuda>()
+        
+        val cargo = deudasCliente.find { it.pedidoId == pedidoId } ?: deudasCliente.find {
+            it.tipo == TipoMovimiento.CARGO && (
+                it.descripcion.contains("Pedido #${pedidoId}") || 
+                it.tipoDeuda.contains("Pedido #${pedidoId}") || 
+                (abs(it.montoInicial - pedido.totalUsd) < 0.005 && it.fechaMillis == pedido.fechaCreacionMillis)
+            )
+        }
+        if (cargo != null) deudasDelPedido.add(cargo)
+
+        val distribucionesPedido = distribucionAbonoDao.obtenerPorPedidoSync(pedidoId)
+        val idsAbonosAsociados = distribucionesPedido.map { it.abonoId }.toSet()
+        val abonos = deudasCliente.filter { 
+            it.tipo == TipoMovimiento.ABONO && (it.pedidoId == pedidoId || idsAbonosAsociados.contains(it.id))
+        }
+        deudasDelPedido.addAll(abonos)
+
+        // Marcar todos como ANULADA
+        for (d in deudasDelPedido) {
+            deudaDao.actualizarDeuda(d.copy(estado = EstadoDeuda.ANULADA))
+        }
+
+        // 3. Crear Devolución si corresponde
+        if (devolverMontoUsd > 0.0) {
+            val formatoFecha = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+            val fechaStr = formatoFecha.format(Date())
+            
+            val devolucionDeuda = Deuda(
+                idDeudor = pedido.deudorId,
+                montoInicial = devolverMontoUsd,
+                montoRestante = 0.0,
+                tipoDeuda = "Devolución Abono",
+                fecha = fechaStr,
+                fechaMillis = System.currentTimeMillis(),
+                tipo = TipoMovimiento.DEVOLUCION,
+                numCuotas = 1,
+                frecuencia = "MENSUAL",
+                rol = "PAGO",
+                descripcion = "Devolución por anulación de Pedido #${pedidoId}",
+                estado = EstadoDeuda.ACTIVO,
+                pedidoId = pedidoId
+            )
+            val idDevolucion = deudaDao.agregarDeuda(devolucionDeuda).toInt()
+
+            var totalMat = 0.0
+            var totalTrans = 0.0
+            var totalIns = 0.0
+            var totalMiPago = 0.0
+            var totalGan = 0.0
+            var totalMontoUsd = 0.0
+            
+            for (dist in distribucionesPedido) {
+                totalMat += dist.material
+                totalTrans += dist.transporte
+                totalIns += dist.insumos
+                totalMiPago += dist.miPago
+                totalGan += dist.ganancia
+                totalMontoUsd += dist.montoUsd
+            }
+            
+            if (totalMontoUsd <= 0.0) {
+                val prop = if (pedido.totalUsd > 0.0) devolverMontoUsd / pedido.totalUsd else 1.0
+                totalMat = (pedido.costoPiezaBaseUsd * prop).redondear2()
+                totalTrans = (pedido.costoPasajeUsd * prop).redondear2()
+                totalIns = (pedido.costoInsumosUsd * prop).redondear2()
+                totalGan = (devolverMontoUsd - (totalMat + totalTrans + totalIns)).coerceAtLeast(0.0).redondear2()
+            } else {
+                val factor = devolverMontoUsd / totalMontoUsd
+                totalMat = (totalMat * factor).redondear2()
+                totalTrans = (totalTrans * factor).redondear2()
+                totalIns = (totalIns * factor).redondear2()
+                totalMiPago = (totalMiPago * factor).redondear2()
+                totalGan = (devolverMontoUsd - (totalMat + totalTrans + totalIns + totalMiPago)).coerceAtLeast(0.0).redondear2()
+            }
+            
+            val reversoDist = DistribucionAbono(
+                abonoId = idDevolucion,
+                pedidoId = pedidoId,
+                tipoAbono = TipoMovimiento.DEVOLUCION,
+                montoUsd = -devolverMontoUsd,
+                material = -totalMat,
+                transporte = -totalTrans,
+                insumos = -totalIns,
+                miPago = -totalMiPago,
+                ganancia = -totalGan,
+                origen = "REVERSO",
+                fechaMillis = System.currentTimeMillis()
+            )
+            distribucionAbonoDao.agregarDistribucion(reversoDist)
+        }
+
+        return true
+    }
 }

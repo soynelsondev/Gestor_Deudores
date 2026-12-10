@@ -577,12 +577,17 @@ fun DialogoConfirmarProduccionSinDiseno(
 @Composable
 fun DialogoCancelarPedidoConAbono(
     pedido: PedidoConCliente,
-    onConfirmarCancelacion: (devolverAbono: Boolean, nota: String) -> Unit,
+    onConfirmarCancelacion: (devolverMontoUsd: Double, nota: String) -> Unit,
     onEliminarDefinitivamente: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var notaCancelacion by remember { mutableStateOf("") }
-    var devolverAbono by remember { mutableStateOf(true) }
+    var opcionElegida by remember { mutableStateOf("DEVOLVER_TODO") } // DEVOLVER_TODO, DEVOLVER_PARTE, RETENER
+    var montoADevolver by remember { mutableStateOf("") }
+
+    // Calcula de manera aproximada cuánto tiene pagado este pedido para sugerirle el monto de devolución total
+    // Como la UI aquí no tiene el historial completo, permitimos que el usuario ingrese la cifra o sugerimos el total del pedido
+    val sugerenciaDevolucionUsd = pedido.totalUsd
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -595,41 +600,65 @@ fun DialogoCancelarPedidoConAbono(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Cancelar Pedido #${pedido.id}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.Red)
-                Text("El pedido pasará a estado CANCELADO. ¿Qué deseas hacer con el abono recibido?", fontSize = 12.sp, color = Color.LightGray)
+                Text("El pedido pasará a estado CANCELADO. ¿Qué deseas hacer con el dinero recibido?", fontSize = 12.sp, color = Color.LightGray)
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (devolverAbono) estados else fondo_claro)
-                            .clickable { devolverAbono = true }
-                            .padding(vertical = 8.dp),
+                            .background(if (opcionElegida == "DEVOLVER_TODO") estados else fondo_claro)
+                            .clickable { opcionElegida = "DEVOLVER_TODO"; montoADevolver = "" }
+                            .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Devolver Abono", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (devolverAbono) Color.White else Color.DarkGray)
+                        Text("Devolver Todo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (opcionElegida == "DEVOLVER_TODO") Color.White else Color.DarkGray)
+                    }
+                    
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (opcionElegida == "DEVOLVER_PARTE") estados else fondo_claro)
+                            .clickable { opcionElegida = "DEVOLVER_PARTE" }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Devolver una parte", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (opcionElegida == "DEVOLVER_PARTE") Color.White else Color.DarkGray)
                     }
 
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (!devolverAbono) estados else fondo_claro)
-                            .clickable { devolverAbono = false }
-                            .padding(vertical = 8.dp),
+                            .background(if (opcionElegida == "RETENER") estados else fondo_claro)
+                            .clickable { opcionElegida = "RETENER"; montoADevolver = "" }
+                            .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Retener Abono", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (!devolverAbono) Color.White else Color.DarkGray)
+                        Text("Conservar el anticipo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (opcionElegida == "RETENER") Color.White else Color.DarkGray)
                     }
+                }
+                
+                if (opcionElegida == "DEVOLVER_PARTE") {
+                    OutlinedTextField(
+                        value = montoADevolver,
+                        onValueChange = { montoADevolver = it },
+                        label = { Text("Monto a devolver (USD)") },
+                        placeholder = { Text("Ej. 15.00") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                    )
                 }
 
                 OutlinedTextField(
                     value = notaCancelacion,
                     onValueChange = { notaCancelacion = it },
-                    label = { Text("Motivo de cancelación") },
+                    label = { Text("Motivo (Opcional)") },
                     placeholder = { Text("Ej. Cliente solicitó cancelar") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -653,7 +682,14 @@ fun DialogoCancelarPedidoConAbono(
                         }
 
                         Button(
-                            onClick = { onConfirmarCancelacion(devolverAbono, notaCancelacion) },
+                            onClick = {
+                                val montoADevolverCalculado = when (opcionElegida) {
+                                    "DEVOLVER_TODO" -> sugerenciaDevolucionUsd
+                                    "DEVOLVER_PARTE" -> montoADevolver.toDoubleOrNull() ?: 0.0
+                                    else -> 0.0 // RETENER
+                                }
+                                onConfirmarCancelacion(montoADevolverCalculado, notaCancelacion)
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
                         ) {
                             Text("Confirmar", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)

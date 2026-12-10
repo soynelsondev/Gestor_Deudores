@@ -16,8 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.gestor_deudores.data.database.EstadoDeuda
+import com.example.gestor_deudores.data.database.TipoMovimiento
 import com.example.gestor_deudores.ui.home.HomeViewModel
 import com.example.gestor_deudores.ui.theme.fondo
 import com.example.gestor_deudores.ui.theme.fondo2
@@ -50,18 +53,33 @@ fun HistorialDeudorView(idDeudor: Int, viewModel: HomeViewModel, onVolver: () ->
                 .padding(16.dp)
         ) {
             items(listaHistorial) { registro ->
-                val esAbono = registro.montoRestante <= 0
-                // Si es abono (negativo), lo mostramos en verde. Si es deuda, en negro/rojo
-                val colorMonto = if (esAbono) Color(0xFF388E3C) else Color.Black
+                val esAbono = registro.tipo == TipoMovimiento.ABONO
+                val esDevolucion = registro.tipo == TipoMovimiento.DEVOLUCION
+                val esAnulada = registro.estado == EstadoDeuda.ANULADA || registro.estado == EstadoDeuda.CANCELADA_ANTIGUA
+
+                val colorMonto = when {
+                    esAnulada -> Color.Gray
+                    esAbono -> Color(0xFF388E3C)
+                    esDevolucion -> Color.Red
+                    else -> Color.Black
+                }
 
                 val formatoUSD = NumberFormat.getCurrencyInstance(Locale("en", "US"))
-                val montoMostrado = formatoUSD.format(Math.abs(registro.montoRestante))
+                // La devolución se guarda con montoInicial positivo, el abono con montoRestante negativo. Mostramos valor absoluto.
+                val valorAbsolutoMonto = if (esDevolucion) registro.montoInicial else Math.abs(registro.montoRestante)
+                val montoMostrado = formatoUSD.format(valorAbsolutoMonto)
+
+                val prefijoMonto = when {
+                    esDevolucion -> "-"
+                    esAbono -> "-"
+                    else -> "+"
+                }
 
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     shape = RoundedCornerShape(12.dp),
                     elevation = CardDefaults.cardElevation(2.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                    colors = CardDefaults.cardColors(containerColor = if (esAnulada) Color(0xFFF5F5F5) else Color.White)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -69,12 +87,25 @@ fun HistorialDeudorView(idDeudor: Int, viewModel: HomeViewModel, onVolver: () ->
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = registro.tipoDeuda.uppercase(),
-                                fontWeight = FontWeight.Bold,
-                                color = fondo2,
-                                fontSize = 14.sp
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = registro.tipoDeuda.uppercase(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (esAnulada) Color.Gray else fondo2,
+                                    fontSize = 14.sp,
+                                    textDecoration = if (esAnulada) TextDecoration.LineThrough else TextDecoration.None
+                                )
+                                if (esAnulada) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .background(Color.Red.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("ANULADA", color = Color.Red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = registro.fecha, color = Color.Gray, fontSize = 12.sp)
                             if (registro.descripcion.isNotBlank()) {
@@ -83,12 +114,12 @@ fun HistorialDeudorView(idDeudor: Int, viewModel: HomeViewModel, onVolver: () ->
                             }
                         }
 
-                        // El signo + para deudas nuevas, y el signo - para pagos
                         Text(
-                            text = "${if (esAbono) "-" else "+"}$montoMostrado",
+                            text = "$prefijoMonto$montoMostrado",
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
-                            color = colorMonto
+                            color = colorMonto,
+                            textDecoration = if (esAnulada) TextDecoration.LineThrough else TextDecoration.None
                         )
                     }
                 }

@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CategoriaGasto::class, Gasto::class, Retiro::class, MovimientoCuenta::class,
         CierreCaja::class, PedidoCostoLinea::class
     ],
-    version = 35,
+    version = 36,
     exportSchema = true
 )
 abstract class DeudaDataBase : RoomDatabase() {
@@ -825,6 +825,17 @@ abstract class DeudaDataBase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_35_36 = object : Migration(35, 36) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Agregar columna origenCuenta a la Tabla_Deuda con el valor por defecto
+                db.execSQL("ALTER TABLE Tabla_Deuda ADD COLUMN origenCuenta TEXT NOT NULL DEFAULT 'SIN_CLASIFICAR'")
+
+                // 2. Rellenar heurísticamente:
+                // Todo aquel cargo que tenga un pedido asignado pasa a ser de origen PEDIDO
+                db.execSQL("UPDATE Tabla_Deuda SET origenCuenta = 'PEDIDO' WHERE tipo = 'CARGO' AND pedidoId IS NOT NULL")
+            }
+        }
+
         fun getDatabase(context: Context): DeudaDataBase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -841,7 +852,7 @@ abstract class DeudaDataBase : RoomDatabase() {
                         MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25,
                         MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
                         MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33,
-                        MIGRATION_33_34, MIGRATION_34_35
+                        MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36
                     )
                     .build()
 

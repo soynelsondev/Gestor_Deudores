@@ -588,9 +588,13 @@ class ResumenViewModel(
             fechaValida in inicioMillis..finMillis
         }
 
-        // 2. Cálculo de Ingresos Cobrados (Suma de abonos reales)
+        // 2. Cálculo de Ingresos Cobrados (Suma de abonos reales netos de devoluciones)
         val abonosEnPeriodo = deudasEnPeriodo.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.ABONO }
-        val ingresosCobradosUsd = abonosEnPeriodo.sumOf { Math.abs(it.montoRestante) }.redondear2()
+        val devolucionesEnPeriodo = deudasEnPeriodo.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION }
+        
+        val totalAbonosPuros = abonosEnPeriodo.sumOf { Math.abs(it.montoRestante) }.redondear2()
+        val totalDevoluciones = devolucionesEnPeriodo.sumOf { it.montoInicial }.redondear2()
+        val ingresosCobradosUsd = (totalAbonosPuros - totalDevoluciones).redondear2()
 
         // 3. Cálculo de Cuentas por Cobrar Pendientes en la calle
         val cargosActivos = deudas.filter { 
@@ -601,7 +605,10 @@ class ResumenViewModel(
         val todosLosCargos = deudas.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.CARGO }
         val totalCargosUsd = cargosActivos.sumOf { it.montoInicial }.redondear2()
         val totalAbonosHistoricosUsd = deudas.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.ABONO }.sumOf { Math.abs(it.montoRestante) }.redondear2()
-        val porCobrarUsd = (totalCargosUsd - totalAbonosHistoricosUsd).coerceAtLeast(0.0).redondear2()
+        val totalDevolucionesHistoricasUsd = deudas.filter { it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION }.sumOf { Math.abs(it.montoInicial) }.redondear2()
+        val abonoNetoHistorico = (totalAbonosHistoricosUsd - totalDevolucionesHistoricasUsd).redondear2()
+        
+        val porCobrarUsd = (totalCargosUsd - abonoNetoHistorico).coerceAtLeast(0.0).redondear2()
 
         // 4. Sumar Distribución de Abonos de distribucion_abonos o calcular fallback para abonos huérfanos sin distribución
         var asignadoMaterialUsd = 0.0
@@ -610,12 +617,18 @@ class ResumenViewModel(
         var asignadoMiPagoUsd = 0.0
         var gananciaLibreUsd = 0.0
 
-        for (abono in abonosEnPeriodo) {
-            val montoAbono = Math.abs(abono.montoRestante).redondear2()
+        val todosLosMovimientosDineroEnPeriodo = mutableListOf<Deuda>()
+        todosLosMovimientosDineroEnPeriodo.addAll(abonosEnPeriodo)
+        todosLosMovimientosDineroEnPeriodo.addAll(devolucionesEnPeriodo)
+
+        for (abono in todosLosMovimientosDineroEnPeriodo) {
+            val esDevolucion = abono.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION
+            val montoAbonoBase = if (esDevolucion) abono.montoInicial else Math.abs(abono.montoRestante)
+            val montoAbono = if (esDevolucion) -montoAbonoBase else montoAbonoBase
             val distExistente = dbData.distribuciones.find { it.abonoId == abono.id }
 
-            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.origen == "EXACTO")) {
-                // Abonos especiales, editados manualmente o previamente guardados con desglose exacto
+            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.tipoAbono == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION || distExistente.origen == "EXACTO" || distExistente.origen == "REVERSO")) {
+                // Abonos especiales, editados manualmente, devoluciones o guardados exactos
                 asignadoMaterialUsd += distExistente.material
                 asignadoTransporteUsd += distExistente.transporte
                 asignadoInsumosUsd += distExistente.insumos
@@ -661,7 +674,8 @@ class ResumenViewModel(
                 val pedidoIdAuto = pedidoFotografia?.id
                 val fechaAuto = obtenerFechaMillisValida(abono)
                 
-                if (distExistente == null && abonoIdAuto !in abonosEnProcesoGuardado) {
+                // Si es un abono suelto sin distribuir (que no sea devolución), le creamos su distribucion diferida
+                if (!esDevolucion && distExistente == null && abonoIdAuto !in abonosEnProcesoGuardado) {
                     abonosEnProcesoGuardado.add(abonoIdAuto)
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         try {
@@ -775,15 +789,21 @@ class ResumenViewModel(
         val subItemsAcumuladosTrans = mutableListOf<com.example.gestor_deudores.data.utils.SubItemRadiografia>()
         val subItemsAcumuladosIns = mutableListOf<com.example.gestor_deudores.data.utils.SubItemRadiografia>()
 
-        // Siguientes Opciones: Abonos individuales por cliente
-        val abonosOrdenados = abonosEnPeriodo.sortedByDescending { obtenerFechaMillisValida(it) }
+        // Siguientes Opciones: Abonos y devoluciones individuales por cliente
+        val listaMovimientos = mutableListOf<Deuda>()
+        listaMovimientos.addAll(abonosEnPeriodo)
+        listaMovimientos.addAll(devolucionesEnPeriodo)
+        val abonosOrdenados = listaMovimientos.sortedByDescending { obtenerFechaMillisValida(it) }
         val abonosParaLista = abonosOrdenados.take(15)
         val listaAbonosIndividualesTmp = mutableListOf<DesglosePagoIndividual>()
 
         for (abono in abonosOrdenados) {
+            val esDevolucion = abono.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION
             val cliente = deudores.find { it.id == abono.idDeudor }
-            val clienteNombre = if (cliente != null) "${cliente.nombre} ${cliente.apellido}" else "Cliente"
-            val montoAbono = Math.abs(abono.montoRestante).redondear2()
+            val baseName = if (cliente != null) "${cliente.nombre} ${cliente.apellido}" else "Cliente"
+            val clienteNombre = if (esDevolucion) "❌ DEVOLUCIÓN: $baseName" else baseName
+            val montoAbonoBase = if (esDevolucion) abono.montoInicial else Math.abs(abono.montoRestante)
+            val montoAbono = (if (esDevolucion) -montoAbonoBase else montoAbonoBase).redondear2()
 
             val cargoOriginal = todosLosCargos.find { it.idDeudor == abono.idDeudor && it.tipoDeuda != "Abono / Pago Parcial" }
             val distExistente = dbData.distribuciones.find { it.abonoId == abono.id }
@@ -801,7 +821,7 @@ class ResumenViewModel(
             val pGanancia: Double
             var nombreInsumoReal = "Insumo Base / Textil"
 
-            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.origen == "EXACTO")) {
+            if (distExistente != null && (distExistente.tipoAbono == "NO_AFECTA" || distExistente.tipoAbono == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION || distExistente.origen == "EXACTO" || distExistente.origen == "REVERSO")) {
                 pTextil = distExistente.material
                 pPasaje = distExistente.transporte
                 pInsumo = distExistente.insumos
@@ -979,7 +999,11 @@ class ResumenViewModel(
         // Análisis de Clientes (Auditoría para el Asesor y el PDF)
         // Agrupamos la deuda actual de cada cliente en la calle
         val deudaPorCliente = cargosActivos.groupBy { it.idDeudor }
-            .mapValues { entry -> entry.value.sumOf { it.montoInicial } - deudas.filter { it.idDeudor == entry.key && it.tipo == "ABONO" }.sumOf { Math.abs(it.montoRestante) } }
+            .mapValues { entry -> 
+                val abonosCliente = deudas.filter { it.idDeudor == entry.key && it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.ABONO }.sumOf { Math.abs(it.montoRestante) }
+                val devolucionesCliente = deudas.filter { it.idDeudor == entry.key && it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION }.sumOf { Math.abs(it.montoInicial) }
+                entry.value.sumOf { it.montoInicial } - (abonosCliente - devolucionesCliente) 
+            }
             .filterValues { it > 0.0 }
             
         val clienteMasDeudorEntry = deudaPorCliente.maxByOrNull { it.value }
@@ -995,9 +1019,12 @@ class ResumenViewModel(
         // Cálculo de Métricas del Mes Anterior (para Comparativa Intermensual)
         val (inicioMesAntMillis, finMesAntMillis) = calcularRangoMillis(PeriodoFiltro.MES_ANTERIOR)
         val abonosMesAnt = deudas.filter { 
-            it.tipo == "ABONO" && obtenerFechaMillisValida(it) in inicioMesAntMillis..finMesAntMillis 
+            it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.ABONO && obtenerFechaMillisValida(it) in inicioMesAntMillis..finMesAntMillis 
         }
-        val ingresosMesAntUsd = abonosMesAnt.sumOf { Math.abs(it.montoRestante) }
+        val devMesAnt = deudas.filter { 
+            it.tipo == com.example.gestor_deudores.data.database.TipoMovimiento.DEVOLUCION && obtenerFechaMillisValida(it) in inicioMesAntMillis..finMesAntMillis 
+        }
+        val ingresosMesAntUsd = abonosMesAnt.sumOf { Math.abs(it.montoRestante) } - devMesAnt.sumOf { Math.abs(it.montoInicial) }
         val pctGananciaActual = if (ingresosCobradosUsd > 0) (gananciaNetaUsd / ingresosCobradosUsd) else 0.40
         val gananciaMesAntUsd = ingresosMesAntUsd * pctGananciaActual
         val pasajesMesAntUsd = ingresosMesAntUsd * (config.pctPasaje / 100.0)
