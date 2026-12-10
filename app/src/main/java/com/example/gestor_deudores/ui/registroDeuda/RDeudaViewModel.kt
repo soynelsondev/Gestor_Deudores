@@ -149,14 +149,11 @@ class RDeudaViewModel(private val deudaDao: DeudaDao): ViewModel(){
         var textoCuotas = ""
 
         if (numCuotas > 1) {
-            // ¡EL ARREGLO! Forzamos la zona horaria UTC para que no nos reste un día por diferencias locales
-            val formato = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).apply {
-                timeZone = java.util.TimeZone.getTimeZone("UTC")
-            }
+            val formato = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
             val fechaBase = try { formato.parse(estado.fecha) } catch (e: Exception) {
                 Date()
             }
-            val calendario = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { time = fechaBase }
+            val calendario = Calendar.getInstance().apply { time = fechaBase }
 
             val fechasList = mutableListOf<String>()
             for (i in 1..numCuotas) {
@@ -175,9 +172,7 @@ class RDeudaViewModel(private val deudaDao: DeudaDao): ViewModel(){
         // === Convertir la fecha a milisegundos para poder ordenarla matemáticamente ===
         var fechaEnMilisegundos = 0L
         try {
-            val formato = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).apply {
-                timeZone = java.util.TimeZone.getTimeZone("UTC") // <-- UTC TAMBIÉN AQUÍ
-            }
+            val formato = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
             val dateParseada = formato.parse(estado.fecha)
             if (dateParseada != null) {
                 fechaEnMilisegundos = dateParseada.time

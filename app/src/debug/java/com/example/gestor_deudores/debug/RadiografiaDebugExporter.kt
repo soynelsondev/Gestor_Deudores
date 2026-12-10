@@ -82,7 +82,16 @@ data class DiagnosticoVinculosReport(
     val countMarcaB_abonoEstimadoConPedidos: Int,
     val countMarcaC_diferenciaSubCentavo: Int,
     val countMarcaD_variosPedidosMismoTotal: Int,
-    val detallesAbonos: List<DataDetalleVinculoAbono>
+    val detallesAbonos: List<DataDetalleVinculoAbono>,
+    val anomaliasSaldoPorCancelacion: List<AnomaliaSaldoCliente> = emptyList()
+)
+
+data class AnomaliaSaldoCliente(
+    val deudorId: Int,
+    val nombreCompleto: String,
+    val saldoActualCalculado: Double,
+    val cargosCanceladosMontoTotal: Double,
+    val abonosVivosMontoTotal: Double
 )
 
 object RadiografiaDebugExporter {
@@ -384,13 +393,53 @@ object RadiografiaDebugExporter {
             )
         }
 
+        // 2. NUEVA HERRAMIENTA: Detección de Saldos Anómalos por Cancelación Antigua (H2)
+        // Busca clientes donde tengan pedidos cancelados que dejaron el saldo negativo al estar desconectados los abonos
+        val anomaliasSaldos = deudores.mapNotNull { cliente ->
+            val deudasDelCliente = deudas.filter { it.idDeudor == cliente.id }
+            
+            // 1. Verificar si tiene algún pedido CANCELADO
+            val pedidosCancelados = pedidos.filter { it.deudorId == cliente.id && it.estado == "CANCELADO" }
+            if (pedidosCancelados.isEmpty()) return@mapNotNull null
+            
+            // 2. Verificar el saldo actual (usando el filtro unificado)
+            val saldoActual = deudasDelCliente.filter { 
+                it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && 
+                it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA 
+            }.sumOf { it.montoRestante }.redondear2()
+            
+            // 3. Evaluar anomalía: si el saldo es negativo y tiene pedidos cancelados, 
+            // existe una altísima probabilidad de que sea producto de la vieja lógica (H2).
+            if (saldoActual < 0.0) {
+                val cargosCanceladosMonto = deudasDelCliente.filter { 
+                    it.tipo == "CARGO" && 
+                    (it.estado == com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA || it.estado == com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA) 
+                }.sumOf { Math.abs(it.montoRestante) }
+                
+                val abonosVivosMonto = deudasDelCliente.filter { 
+                    it.tipo == "ABONO" && 
+                    it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.CANCELADA_ANTIGUA && 
+                    it.estado != com.example.gestor_deudores.data.database.EstadoDeuda.ANULADA 
+                }.sumOf { Math.abs(it.montoRestante) }
+
+                AnomaliaSaldoCliente(
+                    deudorId = cliente.id,
+                    nombreCompleto = "${cliente.nombre} ${cliente.apellido}".trim(),
+                    saldoActualCalculado = saldoActual,
+                    cargosCanceladosMontoTotal = cargosCanceladosMonto.redondear2(),
+                    abonosVivosMontoTotal = abonosVivosMonto.redondear2()
+                )
+            } else null
+        }
+
         val report = DiagnosticoVinculosReport(
             totalAbonosAnalizados = abonos.size,
             countMarcaA_multiplesPedidosActivos = detallesVinculos.count { it.marcaA_clienteMultiplesPedidosActivos },
             countMarcaB_abonoEstimadoConPedidos = detallesVinculos.count { it.marcaB_abonoQuedoEstimadoTeniendoPedidos },
             countMarcaC_diferenciaSubCentavo = detallesVinculos.count { it.marcaC_diferenciaFlotanteSubCentavo },
             countMarcaD_variosPedidosMismoTotal = detallesVinculos.count { it.marcaD_variosPedidosMismoClienteMismoTotal },
-            detallesAbonos = detallesVinculos
+            detallesAbonos = detallesVinculos,
+            anomaliasSaldoPorCancelacion = anomaliasSaldos
         )
 
         val gson = GsonBuilder().setPrettyPrinting().create()

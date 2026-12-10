@@ -184,11 +184,12 @@ fun datos_prestamo(viewModel: RDeudaViewModel) {
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
-                            // Configuramos UTC para evitar que el calendario reste días
+                            // Convertir los milisegundos UTC (que entrega Compose DatePicker) a la zona local
+                            val localOffset = java.util.TimeZone.getDefault().getOffset(millis)
+                            val localMillis = millis - localOffset
+                            
                             val formateador = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-                            formateador.timeZone = java.util.TimeZone.getTimeZone("UTC")
-
-                            val fechaLista = formateador.format(Date(millis))
+                            val fechaLista = formateador.format(Date(localMillis))
                             viewModel.onFechaChange(fechaLista)
                         }
                         mostrarCalendario = false
